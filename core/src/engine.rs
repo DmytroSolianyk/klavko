@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::case::{fix_inverted_caps, fix_two_initial_caps};
-use crate::convert::convert;
+use crate::convert::{best_source, convert};
 use crate::detect::{split_token, suggest};
 use crate::layout::Layout;
 
@@ -158,6 +158,36 @@ impl Engine {
     /// Id of the layout the engine believes is active.
     pub fn current_layout(&self) -> &str {
         self.layouts[self.current].id()
+    }
+
+    /// Converts selected text to the other layout of its pair.
+    /// Returns the converted text and the id of the layout it is now in,
+    /// or `None` if the text's layout cannot be recognised.
+    pub fn convert_selection(&self, text: &str) -> Option<(String, String)> {
+        let mut candidates = vec![self.current];
+        for (a, b) in &self.settings.pairs {
+            for id in [a, b] {
+                if let Some(i) = self.layouts.iter().position(|l| l.id() == id) {
+                    if !candidates.contains(&i) {
+                        candidates.push(i);
+                    }
+                }
+            }
+        }
+        let refs: Vec<&Layout> = candidates.iter().map(|&i| &self.layouts[i]).collect();
+        // The current layout is listed first, so it wins ties (Ukrainian vs Russian).
+        let source = candidates[best_source(text, &refs)?];
+        let partners = self.partners(source);
+        let target = if source != self.current && partners.contains(&self.current) {
+            self.current
+        } else {
+            *partners.first()?
+        };
+        let to = &self.layouts[target];
+        Some((
+            convert(text, &self.layouts[source], to),
+            to.id().to_string(),
+        ))
     }
 
     /// Handles one input. Returns what the shell should do, if anything.
@@ -518,6 +548,25 @@ mod tests {
         assert_eq!(a.kind, ActionKind::AutoConvert);
         assert_eq!(a.insert, "Привіт ");
         assert!(a.caps_lock_off);
+    }
+
+    #[test]
+    fn converts_selection_both_ways() {
+        let mut e = engine();
+        assert_eq!(
+            e.convert_selection("Ghbdsn? cdsn!"),
+            Some(("Привіт, світ!".into(), "uk".into()))
+        );
+        e.handle(Input::LayoutChanged("uk".into()));
+        assert_eq!(
+            e.convert_selection("ghbdsn"),
+            Some(("привіт".into(), "uk".into()))
+        );
+        assert_eq!(
+            e.convert_selection("руддщ"),
+            Some(("hello".into(), "us".into()))
+        );
+        assert_eq!(e.convert_selection("123"), None);
     }
 
     #[test]

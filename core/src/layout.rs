@@ -111,6 +111,29 @@ impl Layout {
         self.to_stroke.get(&ch).copied()
     }
 
+    /// The layout as `(key, unshifted, shifted)` entries, for keys that
+    /// produce a character both with and without Shift.
+    pub fn entries(&self) -> Vec<(Key, char, char)> {
+        Key::ALL
+            .iter()
+            .filter_map(|&k| {
+                let normal = self.char_for(Stroke::new(k, false))?;
+                let shifted = self.char_for(Stroke::new(k, true))?;
+                Some((k, normal, shifted))
+            })
+            .collect()
+    }
+
+    /// Built-in layout by id: `"us"`, `"uk"` or `"ru"`.
+    pub fn builtin(id: &str) -> Option<Self> {
+        match id {
+            "us" => Some(Self::us()),
+            "uk" => Some(Self::ukrainian()),
+            "ru" => Some(Self::russian()),
+            _ => None,
+        }
+    }
+
     /// Whether this layout can type `ch`.
     pub fn has_char(&self, ch: char) -> bool {
         self.to_stroke.contains_key(&ch)
@@ -145,5 +168,18 @@ mod tests {
         assert_eq!(uk.stroke_for('Ґ'), Some(Stroke::new(Key::Backslash, true)));
         assert_eq!(uk.char_for(Stroke::new(Key::IntlBackslash, false)), None);
         assert!(!uk.has_char('q'));
+    }
+
+    #[test]
+    fn entries_rebuild_the_same_layout() {
+        let us = Layout::us();
+        let copy = Layout::from_entries("copy", Lang::En, us.entries());
+        assert_eq!(us.entries().len(), 47);
+        for &(key, n, s) in &us.entries() {
+            assert_eq!(copy.char_for(Stroke::new(key, false)), Some(n));
+            assert_eq!(copy.char_for(Stroke::new(key, true)), Some(s));
+        }
+        assert!(Layout::builtin("uk").is_some());
+        assert!(Layout::builtin("de").is_none());
     }
 }

@@ -8,6 +8,10 @@ struct KlavkoApp: App {
             print("Klavko app \(appVersion), core \(coreVersion())")
             exit(0)
         }
+        // `Klavko --self-test` checks the Rust engine through the bindings.
+        if CommandLine.arguments.contains("--self-test") {
+            exit(SelfTest.run() ? 0 : 1)
+        }
     }
 
     var body: some Scene {

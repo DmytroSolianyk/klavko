@@ -248,6 +248,9 @@ final class AppState: ObservableObject {
 
     private func execute(_ action: EngineAction) {
         TextOutput.perform(action)
+        if settings.playSounds {
+            Sounds.play(action.kind == .undo ? .undone : .converted)
+        }
         if let word = action.learnedException, !settings.exceptions.contains(word) {
             settings.exceptions.append(word)
         }
@@ -256,9 +259,11 @@ final class AppState: ObservableObject {
     private func convertSelection() {
         guard let engine else { return }
         busy = true
-        SelectionConverter.run(convert: { engine.convertSelection(text: $0) }) { [weak self] _ in
-            self?.busy = false
-            self?.engine?.reset()
+        SelectionConverter.run(convert: { engine.convertSelection(text: $0) }) { [weak self] converted in
+            guard let self else { return }
+            if converted, self.settings.playSounds { Sounds.play(.converted) }
+            self.busy = false
+            self.engine?.reset()
         }
     }
 }

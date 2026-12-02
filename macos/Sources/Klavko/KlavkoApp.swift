@@ -14,6 +14,9 @@ struct KlavkoApp: App {
         MenuBarExtra("Klavko", systemImage: "keyboard") {
             Text("Klavko \(appVersion)")
             Divider()
+            Button("About Klavko") { showAbout() }
+            Button("Klavko on GitHub") { NSWorkspace.shared.open(projectURL) }
+            Divider()
             Button("Quit Klavko") { NSApplication.shared.terminate(nil) }
                 .keyboardShortcut("q")
         }
@@ -22,3 +25,23 @@ struct KlavkoApp: App {
 
 /// Marketing version from Info.plist ("dev" when run outside the .app bundle).
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+
+let projectURL = URL(string: "https://github.com/DmytroSolianyk/klavko")!
+
+/// Standard macOS About panel; name, version and copyright come from Info.plist.
+@MainActor
+func showAbout() {
+    let credits = NSMutableAttributedString(
+        string: "Fixes text typed in the wrong keyboard layout.\nOpen source, works offline, collects no data.\n\n",
+        attributes: [.font: NSFont.systemFont(ofSize: 11)]
+    )
+    credits.append(NSAttributedString(
+        string: "github.com/DmytroSolianyk/klavko",
+        attributes: [.link: projectURL, .font: NSFont.systemFont(ofSize: 11)]
+    ))
+    NSApplication.shared.activate()
+    NSApplication.shared.orderFrontStandardAboutPanel(options: [
+        .credits: credits,
+        .version: "core \(coreVersion())",
+    ])
+}

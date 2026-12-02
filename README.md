@@ -6,8 +6,10 @@ You type `ghbdsn`, Klavko turns it into `привіт` and switches the layout f
 
 [🇺🇦 Українською](#українською) · [Releases](https://github.com/DmytroSolianyk/klavko/releases) · [Privacy](PRIVACY.md) · [License: MIT](LICENSE)
 
-> **Status: early development (0.x).** The project skeleton is ready, the features below are
-> being implemented stage by stage — see [PLAN.md](PLAN.md). Not ready for daily use yet.
+> **Status: early development (0.x).** On macOS, auto-correction, Backspace undo, the
+> convert hotkeys (Shift Shift — last word, Option Option — selection), Caps Lock fixes,
+> pause and per-app disabling already work. The rest is being added stage by stage —
+> see [PLAN.md](PLAN.md).
 
 ## Features (planned for 1.0)
 
@@ -49,6 +51,7 @@ Requirements: macOS 14 Sonoma or newer, Apple Silicon or Intel.
 
 ```bash
 # Rust (https://rustup.rs) and Xcode Command Line Tools are required
+scripts/create-dev-cert.sh   # once: local signing identity, so macOS keeps permissions across rebuilds
 make run      # build build/Klavko.app and launch it
 make test     # Rust tests
 make lint     # rustfmt + clippy
@@ -80,8 +83,10 @@ see [core/data/README.md](core/data/README.md).
 Klavko — безкоштовний перемикач розкладки клавіатури з відкритим кодом. Спершу для macOS, згодом для Windows.
 Набираєш `ghbdsn`, а Klavko сам перетворює це на `привіт` і перемикає розкладку.
 
-> **Статус: рання розробка (0.x).** Каркас проєкту готовий, функції додаються поетапно
-> (див. [PLAN.md](PLAN.md)). Для щоденного користування застосунок поки не готовий.
+> **Статус: рання розробка (0.x).** На macOS вже працюють автовиправлення, скасування через
+> Backspace, гарячі клавіші (Shift Shift — останнє слово, Option Option — виділений текст),
+> виправлення Caps Lock, пауза й вимкнення для окремих програм. Решта функцій додається
+> поетапно (див. [PLAN.md](PLAN.md)).
 
 **Можливості (заплановано до версії 1.0):**
 - автоматичне виправлення слів, набраних не в тій розкладці (EN ↔ UA ↔ RU);

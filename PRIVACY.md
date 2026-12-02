@@ -1,0 +1,54 @@
+# Privacy Policy — Klavko
+
+_Last updated: 2026-12-02_
+
+Klavko is a keyboard layout switcher. To detect words typed in the wrong layout it must
+observe your keystrokes. This document states exactly what happens with that data.
+
+## Summary
+
+**Klavko does not collect, store, transmit or sell any personal data.**
+
+## Details
+
+- **Keystrokes** are processed in memory, only to recognise the word currently being typed.
+  The buffer holds at most the current word (and the last correction, so it can be undone)
+  and is cleared when you click, switch apps or finish typing. Typed text is never logged
+  or written to disk.
+- **Password fields** are ignored. When macOS reports a secure input field, Klavko does not receive
+  keystrokes at all.
+- **Clipboard** is read only when you use a clipboard feature: converting a selection, clipboard history
+  or paste as plain text. Clipboard history is kept in memory only and is lost when Klavko quits.
+- **Settings** (enabled languages, hotkeys, your exception list, excluded apps, snippets) are
+  stored locally in `~/Library/Application Support/Klavko/`. Delete this folder to remove them.
+- **Network**: Klavko makes no network connections. No analytics, telemetry, crash reporting,
+  advertising or update checks. The only exception is the "search selection" feature: it opens
+  your default browser with the selected text, and only when you ask for it.
+- **Third parties**: none. No data is shared with anyone.
+
+## Permissions
+
+| macOS permission | Used for |
+|---|---|
+| Input Monitoring | Observing key presses to detect the wrong layout |
+| Accessibility | Retyping the corrected word, reading the selection, switching layout |
+
+You can revoke both at any time in *System Settings → Privacy & Security*.
+
+## Verifying
+
+Klavko is open source ([MIT](LICENSE)). You can audit the code or build it yourself:
+https://github.com/DmytroSolianyk/klavko
+
+## Contact
+
+Questions: [GitHub Issues](https://github.com/DmytroSolianyk/klavko/issues).
+
+---
+
+### Українською (коротко)
+
+Klavko не збирає, не зберігає, не передає і не продає жодних персональних даних. Натискання клавіш
+обробляються лише в пам'яті й тільки для поточного слова, на диск вони не записуються. Поля паролів
+застосунок ігнорує. Історія буфера обміну зберігається тільки в пам'яті. Налаштування лежать локально
+в `~/Library/Application Support/Klavko/`. Мережевих з'єднань, аналітики й телеметрії немає.

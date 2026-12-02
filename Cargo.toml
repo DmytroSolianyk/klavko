@@ -8,7 +8,6 @@ edition = "2021"
 license = "MIT"
 authors = ["Dmytro Solianyk"]
 repository = "https://github.com/DmytroSolianyk/klavko"
-homepage = "https://github.com/DmytroSolianyk/klavko"
 
 [profile.release]
 lto = true

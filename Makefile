@@ -8,7 +8,7 @@ GEN_SWIFT  := macos/Sources/Klavko/Generated
 APP        := build/Klavko.app
 SIGN_ID    ?= -
 
-.PHONY: all lib bindings swift app run test lint clean check
+.PHONY: all lib bindings swift app run test lint clean check models eval
 
 all: app
 
@@ -51,3 +51,15 @@ clean:
 
 check: app
 	$(APP)/Contents/MacOS/Klavko --version
+
+FREQ_URL := https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018
+
+# Re-download the frequency lists and regenerate core/data/*.txt.
+models:
+	mkdir -p build/freq
+	for l in en uk ru; do curl -sSfL -o build/freq/$${l}_50k.txt $(FREQ_URL)/$$l/$${l}_50k.txt; done
+	python3 -I tools/gen_models.py
+
+# Detector quality on held-out words (needs `make models` once).
+eval:
+	$(CARGO) run -q --release -p klavko-core --example eval

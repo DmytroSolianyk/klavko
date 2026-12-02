@@ -6,7 +6,9 @@ LIB        := target/release/libklavko_ffi.a
 FFI_DIR    := macos/Sources/klavko_ffiFFI
 GEN_SWIFT  := macos/Sources/Klavko/Generated
 APP        := build/Klavko.app
-SIGN_ID    ?= -
+# Stable local identity (scripts/create-dev-cert.sh) keeps macOS permissions
+# across rebuilds; falls back to ad-hoc signing (CI, fresh machines).
+SIGN_ID    ?= $(shell security find-certificate -c "Klavko Dev" >/dev/null 2>&1 && echo "Klavko Dev" || echo -)
 
 .PHONY: all lib bindings swift app run test lint clean check models eval
 

@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct KlavkoApp: App {
+    @StateObject private var state = AppState()
+
     init() {
         // `Klavko --version` prints versions and exits (used by `make check`).
         if CommandLine.arguments.contains("--version") {
@@ -12,18 +14,68 @@ struct KlavkoApp: App {
         if CommandLine.arguments.contains("--self-test") {
             exit(SelfTest.run() ? 0 : 1)
         }
+        // `Klavko --diagnose` shows the system layouts and sample conversions.
+        if CommandLine.arguments.contains("--diagnose") {
+            Diagnose.run()
+            exit(0)
+        }
     }
 
     var body: some Scene {
-        MenuBarExtra("Klavko", systemImage: "keyboard") {
-            Text("Klavko \(appVersion)")
-            Divider()
-            Button("About Klavko") { showAbout() }
-            Button("Klavko on GitHub") { NSWorkspace.shared.open(projectURL) }
-            Divider()
-            Button("Quit Klavko") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+        MenuBarExtra {
+            MenuContent(state: state)
+        } label: {
+            Text(state.menuBarTitle)
         }
+    }
+}
+
+struct MenuContent: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        if !state.hasPermission {
+            Text("Klavko needs Accessibility permission")
+            Button("Grant Permission…") { state.openAccessibilitySettings() }
+            Divider()
+        } else if state.layouts.isEmpty {
+            Text("No English, Ukrainian or Russian layouts enabled")
+            Divider()
+        } else if let layout = state.currentLayout {
+            Text("Layout: \(layout.name)")
+            Divider()
+        }
+
+        Toggle("Auto-correct Layout", isOn: $state.settings.autoConvert)
+        Toggle("Fix Caps Lock Mistakes", isOn: $state.settings.fixInvertedCaps)
+
+        if state.isPaused {
+            Button("Resume") { state.resume() }
+        } else {
+            Menu("Pause") {
+                Button("For 15 Minutes") { state.pause(minutes: 15) }
+                Button("For 1 Hour") { state.pause(minutes: 60) }
+                Button("Until Resumed") { state.pause(minutes: nil) }
+            }
+        }
+
+        if let app = state.frontApp, let name = app.localizedName {
+            Button(state.isFrontAppExcluded ? "Enable in \(name)" : "Disable in \(name)") {
+                state.toggleFrontAppExclusion()
+            }
+        }
+
+        Divider()
+        Text("Shift Shift — convert last word")
+        Text("Option Option — convert selection")
+        Text("Backspace after a fix — undo it")
+
+        Divider()
+        Button("About Klavko") { showAbout() }
+        Button("Klavko on GitHub") { NSWorkspace.shared.open(projectURL) }
+        Divider()
+        Button("Quit Klavko") { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 

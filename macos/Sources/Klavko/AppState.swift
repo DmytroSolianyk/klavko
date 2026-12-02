@@ -1,0 +1,264 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import SwiftUI
+
+/// Wires the event tap, the Rust engine, the system layouts and the menu.
+@MainActor
+final class AppState: ObservableObject {
+    @Published private(set) var hasPermission = false
+    @Published private(set) var currentLayout: SystemLayout?
+    @Published private(set) var layouts: [SystemLayout] = []
+    @Published private(set) var pausedUntil: Date?
+    @Published private(set) var frontApp: NSRunningApplication?
+    @Published var settings = SettingsStore.load() {
+        didSet {
+            guard settings != oldValue else { return }
+            SettingsStore.save(settings)
+            engine?.setSettings(settings: engineSettings())
+        }
+    }
+
+    private var engine: KlavkoEngine? {
+        didSet { engineLayoutID = nil }
+    }
+    /// Layout id last reported to the engine.
+    private var engineLayoutID: String?
+    private let layoutObserver = LayoutObserver()
+    private var tap: KeyboardTap?
+    private var permissionTimer: Timer?
+    private var shiftTaps = DoubleTapDetector(flag: .maskShift)
+    private var optionTaps = DoubleTapDetector(flag: .maskAlternate)
+    private var busy = false
+
+    init() {
+        guard !["--self-test", "--version", "--diagnose"].contains(where: CommandLine.arguments.contains) else {
+            return
+        }
+        DispatchQueue.main.async { self.start() }
+    }
+
+    // MARK: - Status for the menu
+
+    var isPaused: Bool { pausedUntil.map { $0 > Date() } ?? false }
+
+    var isFrontAppExcluded: Bool {
+        frontApp?.bundleIdentifier.map { settings.excludedApps.contains($0) } ?? false
+    }
+
+    var menuBarTitle: String {
+        if !hasPermission { return "⚠︎" }
+        if isPaused { return "⏸" }
+        return currentLayout?.shortName ?? "⌨︎"
+    }
+
+    // MARK: - Lifecycle
+
+    private func start() {
+        rebuildEngine()
+        observeSystem()
+        if AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
+            startTap()
+        } else {
+            waitForPermission()
+        }
+    }
+
+    private func waitForPermission() {
+        permissionTimer?.invalidate()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AXIsProcessTrusted() else { return }
+                self.permissionTimer?.invalidate()
+                self.permissionTimer = nil
+                self.startTap()
+            }
+        }
+    }
+
+    private func startTap() {
+        let tap = KeyboardTap { [weak self] type, event in
+            MainActor.assumeIsolated { self?.handle(type, event) ?? false }
+        }
+        hasPermission = tap.start()
+        self.tap = tap
+        if !hasPermission { waitForPermission() }
+    }
+
+    func openAccessibilitySettings() {
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func engineSettings() -> EngineSettings {
+        // Pair every Ukrainian/Russian layout with the first English one.
+        let english = layouts.first { $0.lang == .en }
+        let pairs = english.map { en in
+            layouts.filter { $0.lang != .en }.map { LayoutPair(first: en.id, second: $0.id) }
+        } ?? []
+        return EngineSettings(pairs: pairs, autoConvert: settings.autoConvert,
+                              fixInvertedCaps: settings.fixInvertedCaps,
+                              fixTwoInitialCaps: settings.fixTwoInitialCaps,
+                              learnAfterUndos: settings.learnAfterUndos)
+    }
+
+    private func rebuildEngine() {
+        layouts = InputSources.enabledLayouts()
+        guard !layouts.isEmpty else {
+            engine = nil
+            return
+        }
+        do {
+            let engine = try KlavkoEngine(layouts: layouts.map(\.spec), settings: engineSettings())
+            for word in settings.exceptions { engine.addException(word: word) }
+            self.engine = engine
+            syncCurrentLayout()
+        } catch {
+            NSLog("Klavko: cannot create engine: \(error)")
+            engine = nil
+        }
+    }
+
+    private func syncCurrentLayout() {
+        let id = InputSources.currentID()
+        if currentLayout?.id != id { currentLayout = layouts.first { $0.id == id } }
+        if let id, id != engineLayoutID {
+            engine?.layoutChanged(id: id)
+            engineLayoutID = id
+        }
+    }
+
+    private func observeSystem() {
+        // A menu bar app is never "active", and AppKit holds back distributed
+        // notifications for inactive apps unless asked to deliver immediately.
+        layoutObserver.onSelectedChanged = { [weak self] in self?.syncCurrentLayout() }
+        layoutObserver.onEnabledChanged = { [weak self] in self?.rebuildEngine() }
+        layoutObserver.start()
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
+            [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                self?.engine?.reset()
+                if app?.bundleIdentifier != Bundle.main.bundleIdentifier { self?.frontApp = app }
+            }
+        }
+        frontApp = NSWorkspace.shared.frontmostApplication
+    }
+
+    // MARK: - Menu actions
+
+    func pause(minutes: Int?) {
+        pausedUntil = minutes.map { Date().addingTimeInterval(TimeInterval($0 * 60)) } ?? .distantFuture
+        engine?.reset()
+        if let minutes {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(minutes * 60 + 1)) { [weak self] in
+                self?.objectWillChange.send()
+            }
+        }
+    }
+
+    func resume() {
+        pausedUntil = nil
+    }
+
+    func toggleFrontAppExclusion() {
+        guard let id = frontApp?.bundleIdentifier else { return }
+        if let i = settings.excludedApps.firstIndex(of: id) {
+            settings.excludedApps.remove(at: i)
+        } else {
+            settings.excludedApps.append(id)
+        }
+    }
+
+    // MARK: - Key events
+
+    /// Whether Klavko should act on keys right now.
+    private var isActive: Bool {
+        engine != nil && !busy && !isPaused && !isFrontAppExcluded && !IsSecureEventInputEnabled()
+    }
+
+    /// Returns true to swallow the event.
+    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        guard let engine else { return false }
+        switch type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            engine.reset()
+            return false
+        case .flagsChanged:
+            let now = ProcessInfo.processInfo.systemUptime
+            if shiftTaps.feed(event.flags, at: now), isActive {
+                if let action = engine.convertLastWord() { execute(action) }
+            }
+            if optionTaps.feed(event.flags, at: now), isActive {
+                convertSelection()
+            }
+            return false
+        case .keyDown:
+            shiftTaps.cancel()
+            optionTaps.cancel()
+            // Belt and braces: never trust a missed layout notification.
+            syncCurrentLayout()
+            return handleKey(event, engine)
+        default:
+            return false
+        }
+    }
+
+    private func handleKey(_ event: CGEvent, _ engine: KlavkoEngine) -> Bool {
+        guard isActive else {
+            engine.reset()
+            return false
+        }
+        // Shortcuts and Option characters are not typing.
+        if !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty {
+            engine.reset()
+            return false
+        }
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        let action: EngineAction?
+        switch keyCode {
+        case VK.delete: action = engine.backspace()
+        case VK.space: action = engine.boundary(ch: " ")
+        case VK.returnKey, VK.keypadEnter: action = engine.boundary(ch: "\n")
+        case VK.tab: action = engine.boundary(ch: "\t")
+        case _ where VK.navigation.contains(keyCode):
+            engine.reset()
+            return false
+        default:
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 8)
+            event.keyboardGetUnicodeString(maxStringLength: chars.count, actualStringLength: &length,
+                                           unicodeString: &chars)
+            let text = String(utf16CodeUnits: chars, count: length)
+            guard !text.isEmpty, text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+            else {
+                engine.reset()
+                return false
+            }
+            action = engine.typeChar(ch: text)
+        }
+        guard let action else { return false }
+        // Run after the tap callback returns, so the swallowed key is gone first.
+        DispatchQueue.main.async { self.execute(action) }
+        return action.consumeKey
+    }
+
+    private func execute(_ action: EngineAction) {
+        TextOutput.perform(action)
+        if let word = action.learnedException, !settings.exceptions.contains(word) {
+            settings.exceptions.append(word)
+        }
+    }
+
+    private func convertSelection() {
+        guard let engine else { return }
+        busy = true
+        SelectionConverter.run(convert: { engine.convertSelection(text: $0) }) { [weak self] _ in
+            self?.busy = false
+            self?.engine?.reset()
+        }
+    }
+}

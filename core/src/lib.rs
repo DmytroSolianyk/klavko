@@ -5,12 +5,16 @@
 
 pub mod case;
 pub mod convert;
+pub mod detect;
+pub mod engine;
 pub mod keys;
 pub mod layout;
 pub mod translit;
 
 pub use case::{change_case, fix_inverted_caps, fix_two_initial_caps, CaseMode};
 pub use convert::{convert, detect_source, toggle};
+pub use detect::{LangModel, Suggestion};
+pub use engine::{Action, ActionKind, Engine, Input, Settings};
 pub use keys::{Key, Stroke};
 pub use layout::{Lang, Layout};
 pub use translit::{latin_to_uk, ru_to_latin, uk_to_latin};

@@ -1,6 +1,6 @@
 # Klavko build. `make run` builds everything and launches the app.
 SHELL      := /bin/bash
-CARGO      := $(HOME)/.cargo/bin/cargo
+CARGO      ?= $(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
 CONFIG     ?= release
 LIB        := target/release/libklavko_ffi.a
 FFI_DIR    := macos/Sources/klavko_ffiFFI

@@ -1,0 +1,50 @@
+# Runs on every push to main (i.e. a merged release/* or hotfix/* PR).
+# If the version in Cargo.toml has no tag yet: builds Klavko.app, creates the
+# tag vX.Y.Z on this commit and publishes a GitHub Release with the zip.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read version
+        id: v
+        run: |
+          scripts/check-version.sh
+          V=$(scripts/version.sh)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "Tag v$V already exists — nothing to release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.v.outputs.skip != 'true'
+      - name: Build Klavko.app
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          make check
+          ditto -c -k --keepParent build/Klavko.app "Klavko-${{ steps.v.outputs.version }}-macos.zip"
+      - name: Tag and publish release
+        if: steps.v.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          PRERELEASE=""
+          [[ "$V" == 0.* || "$V" == *-* ]] && PRERELEASE="--prerelease"
+          gh release create "v$V" "Klavko-$V-macos.zip" \
+            --target "$GITHUB_SHA" --title "Klavko $V" --generate-notes $PRERELEASE

@@ -1,0 +1,34 @@
+name: Bug report
+description: Something works incorrectly
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you type, what did you expect, what did Klavko do instead?
+      placeholder: "Typed `ghbdsn` in Notes, expected `привіт`, nothing happened."
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App where it happened
+      placeholder: Safari, Telegram, Terminal…
+  - type: input
+    id: version
+    attributes:
+      label: Klavko version
+      description: Menu bar icon → About Klavko
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and keyboard layouts
+      placeholder: "macOS 27.2, ABC + Ukrainian – PC"
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: "⚠️ Do not paste passwords or private text. Security issues → see SECURITY.md."

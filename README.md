@@ -65,7 +65,12 @@ Security issues: see [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Dmytro Solianyk
+Code: [MIT](LICENSE) © 2026 Dmytro Solianyk.
+
+Built-in word lists (`core/data/`) are derived from
+[FrequencyWords](https://github.com/hermitdave/FrequencyWords) / OpenSubtitles 2018
+and licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/);
+see [core/data/README.md](core/data/README.md).
 
 ---
 
@@ -96,4 +101,5 @@ Klavko — безкоштовний перемикач розкладки кла
 «Моніторинг вводу» потрібен, щоб бачити натискання клавіш, а «Універсальний доступ» — щоб передрукувати слово
 й перемкнути розкладку.
 
-Ліцензія [MIT](LICENSE) © 2026 Dmytro Solianyk.
+Ліцензія коду: [MIT](LICENSE) © 2026 Dmytro Solianyk. Вбудовані словники (`core/data/`) створено
+на основі FrequencyWords / OpenSubtitles 2018, вони поширюються під ліцензією CC BY-SA 4.0.

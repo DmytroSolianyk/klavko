@@ -1,0 +1,8 @@
+/target
+/build
+/macos/.build
+/macos/Sources/Klavko/Generated
+/macos/Sources/klavko_ffiFFI/*.h
+/macos/Sources/klavko_ffiFFI/module.modulemap
+.DS_Store
+*.swp

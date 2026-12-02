@@ -18,4 +18,5 @@ path = "uniffi-bindgen.rs"
 
 [dependencies]
 klavko-core = { path = "../core" }
+thiserror = "2.0.21"
 uniffi = { version = "0.33.0", features = ["cli"] }

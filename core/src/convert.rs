@@ -17,22 +17,33 @@ pub fn convert(text: &str, from: &Layout, to: &Layout) -> String {
         .collect()
 }
 
-/// Guesses which of `layouts` the text was typed in: the one that can type
-/// the most of its letters. Returns `None` for a tie or if no letter matches.
-pub fn detect_source(text: &str, layouts: &[&Layout]) -> Option<usize> {
-    let scores: Vec<usize> = layouts
+fn letter_scores(text: &str, layouts: &[&Layout]) -> Vec<usize> {
+    layouts
         .iter()
         .map(|l| {
             text.chars()
                 .filter(|c| c.is_alphabetic() && l.has_char(*c))
                 .count()
         })
-        .collect();
+        .collect()
+}
+
+/// Guesses which of `layouts` the text was typed in: the one that can type
+/// the most of its letters. Returns `None` for a tie or if no letter matches.
+pub fn detect_source(text: &str, layouts: &[&Layout]) -> Option<usize> {
+    let scores = letter_scores(text, layouts);
     let best = *scores.iter().max()?;
     if best == 0 || scores.iter().filter(|&&s| s == best).count() > 1 {
         return None;
     }
     scores.iter().position(|&s| s == best)
+}
+
+/// Like [`detect_source`], but a tie goes to the layout listed first.
+pub fn best_source(text: &str, layouts: &[&Layout]) -> Option<usize> {
+    let scores = letter_scores(text, layouts);
+    let best = *scores.iter().max()?;
+    (best > 0).then(|| scores.iter().position(|&s| s == best))?
 }
 
 /// Converts between the two layouts of a pair in whichever direction fits:
@@ -113,6 +124,9 @@ mod tests {
         // All these letters exist in both Cyrillic layouts: a tie.
         assert_eq!(detect_source("привет", &[&uk, &ru]), None);
         assert_eq!(detect_source("привіт", &[&uk, &ru]), Some(0));
+        assert_eq!(best_source("привет", &[&ru, &uk]), Some(0));
+        assert_eq!(best_source("привет", &[&uk, &ru]), Some(0));
+        assert_eq!(best_source("123", &[&uk, &ru]), None);
     }
 
     #[test]

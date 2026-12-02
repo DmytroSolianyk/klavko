@@ -51,6 +51,7 @@ clean:
 
 check: app
 	$(APP)/Contents/MacOS/Klavko --version
+	$(APP)/Contents/MacOS/Klavko --self-test
 
 FREQ_URL := https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018
 

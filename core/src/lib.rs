@@ -3,6 +3,18 @@
 //! The OS shells (macOS, later Windows) feed key events in and execute the
 //! commands this crate returns. Nothing in here talks to the OS.
 
+pub mod case;
+pub mod convert;
+pub mod keys;
+pub mod layout;
+pub mod translit;
+
+pub use case::{change_case, fix_inverted_caps, fix_two_initial_caps, CaseMode};
+pub use convert::{convert, detect_source, toggle};
+pub use keys::{Key, Stroke};
+pub use layout::{Lang, Layout};
+pub use translit::{latin_to_uk, ru_to_latin, uk_to_latin};
+
 /// Version of the core library (from Cargo.toml).
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

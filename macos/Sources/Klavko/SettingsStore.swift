@@ -8,6 +8,8 @@ struct StoredSettings: Codable, Equatable {
     var fixInvertedCaps = true
     var fixTwoInitialCaps = true
     var learnAfterUndos: UInt32 = 2
+    /// Short sound on conversion and undo.
+    var playSounds = true
     /// Bundle ids of apps where Klavko does nothing.
     var excludedApps: [String] = []
     /// Words never converted.
@@ -23,6 +25,7 @@ struct StoredSettings: Codable, Equatable {
         fixInvertedCaps = try c.decodeIfPresent(Bool.self, forKey: .fixInvertedCaps) ?? d.fixInvertedCaps
         fixTwoInitialCaps = try c.decodeIfPresent(Bool.self, forKey: .fixTwoInitialCaps) ?? d.fixTwoInitialCaps
         learnAfterUndos = try c.decodeIfPresent(UInt32.self, forKey: .learnAfterUndos) ?? d.learnAfterUndos
+        playSounds = try c.decodeIfPresent(Bool.self, forKey: .playSounds) ?? d.playSounds
         excludedApps = try c.decodeIfPresent([String].self, forKey: .excludedApps) ?? d.excludedApps
         exceptions = try c.decodeIfPresent([String].self, forKey: .exceptions) ?? d.exceptions
     }

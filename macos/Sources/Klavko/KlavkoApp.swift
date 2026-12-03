@@ -48,6 +48,7 @@ struct MenuContent: View {
 
         Toggle("Auto-correct Layout", isOn: $state.settings.autoConvert)
         Toggle("Fix Caps Lock Mistakes", isOn: $state.settings.fixInvertedCaps)
+        Toggle("Play Sounds", isOn: $state.settings.playSounds)
 
         if state.isPaused {
             Button("Resume") { state.resume() }

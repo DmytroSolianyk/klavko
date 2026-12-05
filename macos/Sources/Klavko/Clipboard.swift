@@ -67,7 +67,7 @@ final class ClipboardHistory: ObservableObject {
     }
 }
 
-/// The ⌃⌥V popup: clipboard history and paste options, shown at the mouse pointer.
+/// The clipboard popup: history and paste options, shown under the text cursor.
 @MainActor
 final class ClipboardMenu: NSObject {
     struct Entry {
@@ -88,7 +88,7 @@ final class ClipboardMenu: NSObject {
 
     /// Shows the menu; `nil` entries are separators. The chosen action runs after
     /// the previous app is active again, so pasting goes to the right place.
-    func show(_ entries: [Entry?]) {
+    func show(_ entries: [Entry?], at point: NSPoint) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for entry in entries {
@@ -108,7 +108,7 @@ final class ClipboardMenu: NSObject {
         isOpen = true
         // A menu bar app must be active for the menu to get the keyboard.
         NSApplication.shared.activate()
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        menu.popUp(positioning: nil, at: point, in: nil)
         isOpen = false
         previous?.activate()
         if let action = chosen { runLater(action) }

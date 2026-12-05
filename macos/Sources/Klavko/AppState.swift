@@ -30,14 +30,13 @@ final class AppState: ObservableObject {
     private let layoutObserver = LayoutObserver()
     private var tap: KeyboardTap?
     private var permissionTimer: Timer?
-    private var shiftTaps = DoubleTapDetector(flag: .maskShift)
-    private var optionTaps = DoubleTapDetector(flag: .maskAlternate)
+    private var hotkeys = HotkeyMatcher()
+    private let indicator = LayoutIndicator()
     private var busy = false
 
     init() {
-        guard !["--self-test", "--version", "--diagnose"].contains(where: CommandLine.arguments.contains) else {
-            return
-        }
+        let args = CommandLine.arguments
+        guard !["--self-test", "--version", "--diagnose"].contains(where: args.contains) else { return }
         DispatchQueue.main.async { self.start() }
     }
 
@@ -100,16 +99,37 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Every English layout paired with every other layout.
+    var possiblePairs: [StoredPair] {
+        layouts.filter { $0.lang == .en }.flatMap { en in
+            layouts.filter { $0.lang != .en }.map { StoredPair(first: en.id, second: $0.id) }
+        }
+    }
+
+    /// The pairs in use: the user's choice, or the first English layout with every other one.
+    var activePairs: [StoredPair] {
+        if let pairs = settings.pairs { return pairs.filter(possiblePairs.contains) }
+        guard let english = layouts.first(where: { $0.lang == .en }) else { return [] }
+        return possiblePairs.filter { $0.first == english.id }
+    }
+
+    func setPair(_ pair: StoredPair, enabled: Bool) {
+        var pairs = activePairs.filter { $0 != pair }
+        if enabled { pairs.append(pair) }
+        settings.pairs = pairs
+    }
+
+    func layoutName(_ id: String) -> String {
+        layouts.first { $0.id == id }?.name ?? id
+    }
+
     private func engineSettings() -> EngineSettings {
-        // Pair every Ukrainian/Russian layout with the first English one.
-        let english = layouts.first { $0.lang == .en }
-        let pairs = english.map { en in
-            layouts.filter { $0.lang != .en }.map { LayoutPair(first: en.id, second: $0.id) }
-        } ?? []
+        let pairs = activePairs.map { LayoutPair(first: $0.first, second: $0.second) }
         return EngineSettings(pairs: pairs, autoConvert: settings.autoConvert,
                               fixInvertedCaps: settings.fixInvertedCaps,
                               fixTwoInitialCaps: settings.fixTwoInitialCaps,
                               learnAfterUndos: settings.learnAfterUndos,
+                              sensitivity: settings.sensitivity.engineValue,
                               snippets: settings.snippets.sorted { $0.key < $1.key }
                                   .map { Snippet(abbreviation: $0.key, text: $0.value) })
     }
@@ -133,7 +153,13 @@ final class AppState: ObservableObject {
 
     private func syncCurrentLayout() {
         let id = InputSources.currentID()
-        if currentLayout?.id != id { currentLayout = layouts.first { $0.id == id } }
+        if currentLayout?.id != id {
+            let previous = currentLayout
+            currentLayout = layouts.first { $0.id == id }
+            if previous != nil, let layout = currentLayout, settings.showIndicator {
+                indicator.show(layout.shortName)
+            }
+        }
         if let id, id != engineLayoutID {
             engine?.layoutChanged(id: id)
             engineLayoutID = id
@@ -186,8 +212,10 @@ final class AppState: ObservableObject {
     // MARK: - Key events
 
     /// Whether Klavko should act on keys right now.
+    /// Klavko's own windows (settings) are left alone too.
     private var isActive: Bool {
-        engine != nil && !busy && !isPaused && !isFrontAppExcluded && !IsSecureEventInputEnabled()
+        engine != nil && !busy && !isPaused && !isFrontAppExcluded && !NSApp.isActive
+            && !IsSecureEventInputEnabled()
     }
 
     /// Returns true to swallow the event.
@@ -198,22 +226,19 @@ final class AppState: ObservableObject {
             engine.reset()
             return false
         case .flagsChanged:
-            let now = ProcessInfo.processInfo.systemUptime
-            if shiftTaps.feed(event.flags, at: now), isActive {
-                if let action = engine.convertLastWord() { execute(action) }
-            }
-            if optionTaps.feed(event.flags, at: now), isActive {
-                convertSelection()
+            for hotkey in hotkeys.doubleTaps(event.flags, at: ProcessInfo.processInfo.systemUptime) {
+                if let action = settings.action(for: hotkey), isActive { perform(action) }
             }
             return false
         case .keyDown:
-            shiftTaps.cancel()
-            optionTaps.cancel()
+            hotkeys.cancel()
             // Belt and braces: never trust a missed layout notification.
             syncCurrentLayout()
-            if let tool = TextTool.matching(event) {
+            let chord = HotkeyMatcher.chord(event)
+            if !chord.flags.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
+               let action = settings.action(for: chord) {
                 guard isActive else { return false }
-                DispatchQueue.main.async { self.run(tool) }
+                DispatchQueue.main.async { self.perform(action) }
                 return true
             }
             return handleKey(event, engine)
@@ -279,14 +304,26 @@ final class AppState: ObservableObject {
         }, done: finishSelectionTool)
     }
 
-    /// Runs a Control-Option hotkey on the selected text.
-    private func run(_ tool: TextTool) {
-        if tool == .clipboard { return showClipboardMenu() }
+    private func perform(_ action: HotkeyAction) {
+        switch action {
+        case .convertLastWord:
+            if let result = engine?.convertLastWord() { execute(result) }
+        case .convertSelection:
+            convertSelection()
+        case .clipboard:
+            showClipboardMenu()
+        default:
+            runSelectionTool(action)
+        }
+    }
+
+    /// Runs a hotkey that works on the selected text.
+    private func runSelectionTool(_ tool: HotkeyAction) {
         busy = true
         engine?.reset()
         switch tool {
-        case .clipboard:
-            break
+        case .convertLastWord, .convertSelection, .clipboard:
+            busy = false
         case .cycleCase:
             Selection.replace({ .init(text: cycleCase(text: $0)) }, done: finishSelectionTool)
         case .invertCase:
@@ -346,7 +383,7 @@ final class AppState: ObservableObject {
             entries.append(nil)
             entries.append(Entry(title: "Clear History") { [weak self] in self?.clipboard.clear() })
         }
-        clipboardMenu.show(entries)
+        clipboardMenu.show(entries, at: Caret.menuPoint())
     }
 
     private func paste(_ text: String, restore: Bool, layoutID: String? = nil) {
@@ -376,26 +413,22 @@ final class AppState: ObservableObject {
         copyToClipboard(autoTransliterate(text: text))
     }
 
-    // MARK: - Settings file
+    // MARK: - Settings window
 
-    /// Opens config.json in the default editor (snippets are edited there until stage 7).
-    func openSettingsFile() {
-        SettingsStore.save(settings)
-        NSWorkspace.shared.open(SettingsStore.url)
+    func openSettings() {
+        SettingsWindow.show(self)
     }
 
-    /// Re-reads config.json after editing it by hand.
-    func reloadSettings() {
-        do {
-            settings = try SettingsStore.loadStrict()
-            rebuildEngine()
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = "Cannot read the settings file"
-            alert.informativeText = "\(SettingsStore.url.path)\n\n\(error.localizedDescription)\n\n"
-                + "Klavko keeps using the previous settings. Fix the file and reload again."
-            NSApplication.shared.activate()
-            alert.runModal()
-        }
+    /// Exceptions are kept in the engine too.
+    func addException(_ word: String) {
+        let word = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !word.isEmpty, !settings.exceptions.contains(word) else { return }
+        settings.exceptions.append(word)
+        engine?.addException(word: word)
+    }
+
+    func removeException(_ word: String) {
+        settings.exceptions.removeAll { $0 == word }
+        engine?.removeException(word: word)
     }
 }

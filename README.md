@@ -24,43 +24,29 @@ You type `ghbdsn`, Klavko turns it into `привіт` and switches the layout f
 | ⌃⌥G | Search the selection in Google (opens your browser) |
 | ⌃⌥T | Translate the selection in Google Translate (opens your browser) |
 
-Hotkeys become configurable in a settings window later (stage 7).
+All hotkeys can be changed in *Settings… → Hotkeys* (click one, then press a key with ⌃, ⌥ or ⌘,
+or tap a modifier twice).
 
 ### Clipboard
 
 Klavko keeps the last 20 copied texts **in memory only** (never on disk; texts that password
-managers mark as secret are skipped). Press ⌃⌥V for a menu at the mouse pointer: pick an item
+managers mark as secret are skipped). Press ⌃⌥V for a menu under the text cursor: pick an item
 with 1…0, or paste the current clipboard as plain text, with its layout fixed or transliterated.
-The menu bar *Clipboard* submenu has the same history, *Fix Layout in Clipboard*,
-*Transliterate Clipboard* and a switch to turn history off.
+The menu bar *Clipboard* submenu has the same history, *Fix Layout in Clipboard* and
+*Transliterate Clipboard*.
 
-### Snippets
+### Settings
 
-Until the settings window arrives, snippets live in the settings file: menu bar →
-*Snippets → Edit Settings File…*, add them to `"snippets"`, then choose *Reload Settings*.
+Menu bar → *Settings…* (⌘,):
 
-```json
-"snippets" : {
-  ";sig" : "Best regards,\nYour Name",
-  ";mail" : "you@example.com"
-}
-```
-
-Type the abbreviation and a space: Klavko replaces it with the text. The abbreviation works in any
-layout (`;sig` typed with the Ukrainian layout on is `жішп`), and Backspace right after undoes it.
-
-## Features (planned for 1.0)
-
-- **Auto-correction while typing**: detects words typed in the wrong layout (EN ↔ UA ↔ RU),
-  retypes them and switches the system layout.
-- **Manual fix by hotkey**: last word, several words or the selected text.
-- **Instant undo**: press Backspace right after a correction.
-- **Caps Lock & case fixes**: `пРИВІТ` → `Привіт`, `ПРивіт` → `Привіт`, change case of a selection.
-- **Transliteration**: `привіт` → `pryvit` (Ukrainian national standard) and back.
-- **Exceptions**: words and apps Klavko should never touch. Password fields are always ignored.
-- **Snippets**: type an abbreviation and Klavko expands it to a phrase.
-- **Clipboard tools**: history, layout fix or transliteration of the clipboard, paste as plain text.
-- **Menu bar app**: current layout indicator, sounds, launch at login, a pause button.
+- **General**: auto-correction and its sensitivity (*Cautious* — dictionary words only,
+  *Normal*, *Eager* — catches more, errs a little more), Caps Lock fixes, sounds,
+  the layout indicator next to the text cursor, clipboard history, launch at login.
+- **Languages**: which layout pairs to convert between.
+- **Hotkeys**: change any hotkey.
+- **Snippets**: type an abbreviation and a space, and Klavko replaces it with the text
+  (`;sig` → your signature). It works in any layout; Backspace right after undoes it.
+- **Exceptions**: words never converted and apps where Klavko is off.
 
 ## Privacy
 
@@ -126,7 +112,9 @@ Klavko — безкоштовний перемикач розкладки кла
 > на виділеному тексті: ⌃⌥C — регістр, ⌃⌥I — інвертувати регістр, ⌃⌥L — транслітерація,
 > ⌃⌥G — пошук у Google, ⌃⌥T — переклад; ⌃⌥V — історія буфера обміну та вставка без
 > форматування, з виправленою розкладкою або транслітерацією), сніпети, виправлення Caps Lock, пауза й вимкнення
-> для окремих програм. Решта функцій додається поетапно (див. [PLAN.md](PLAN.md)).
+> для окремих програм, вікно налаштувань (чутливість, мовні пари, гарячі клавіші, сніпети,
+> винятки), автозапуск та індикатор розкладки біля курсора. Решта функцій додається
+> поетапно (див. [PLAN.md](PLAN.md)).
 
 **Можливості (заплановано до версії 1.0):**
 - автоматичне виправлення слів, набраних не в тій розкладці (EN ↔ UA ↔ RU);

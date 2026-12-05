@@ -62,17 +62,22 @@ enum TextOutput {
     }
 }
 
-/// Converts the selected text in the frontmost app via the clipboard:
-/// copy → convert → paste, then restores the user's clipboard.
+/// Works on the selected text in the frontmost app via the clipboard:
+/// copy → transform → paste, then restores the user's clipboard.
 @MainActor
-enum SelectionConverter {
-    static func run(convert: @escaping (String) -> ConvertedText?, done: @escaping (Bool) -> Void) {
+enum Selection {
+    /// What to do with the selected text.
+    struct Replacement {
+        var text: String
+        /// Switch to this layout after pasting.
+        var layoutID: String?
+    }
+
+    /// Replaces the selection with `transform(selection)`. `done(true)` if it was replaced.
+    static func replace(_ transform: @escaping (String) -> Replacement?, done: @escaping (Bool) -> Void) {
         let pasteboard = NSPasteboard.general
-        let saved = snapshot(pasteboard)
-        let before = pasteboard.changeCount
-        TextOutput.press(VK.c, flags: .maskCommand)
-        waitForChange(pasteboard, from: before, attempts: 10) { changed in
-            guard changed, let text = pasteboard.string(forType: .string), let result = convert(text) else {
+        copy(pasteboard) { saved, text in
+            guard let text, let result = transform(text), result.text != text else {
                 restore(saved, to: pasteboard)
                 done(false)
                 return
@@ -80,12 +85,33 @@ enum SelectionConverter {
             pasteboard.clearContents()
             pasteboard.setString(result.text, forType: .string)
             TextOutput.press(VK.v, flags: .maskCommand)
-            InputSources.select(id: result.layoutId)
+            if let id = result.layoutID { InputSources.select(id: id) }
             // Give the app time to read the clipboard before restoring it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 restore(saved, to: pasteboard)
                 done(true)
             }
+        }
+    }
+
+    /// Reads the selection without changing it; `nil` if nothing is selected.
+    static func read(_ done: @escaping (String?) -> Void) {
+        let pasteboard = NSPasteboard.general
+        copy(pasteboard) { saved, text in
+            restore(saved, to: pasteboard)
+            done(text)
+        }
+    }
+
+    /// Presses Cmd+C and hands over the saved clipboard and the copied text.
+    private static func copy(_ pasteboard: NSPasteboard,
+                             then: @escaping ([[NSPasteboard.PasteboardType: Data]], String?) -> Void) {
+        let saved = snapshot(pasteboard)
+        let before = pasteboard.changeCount
+        TextOutput.press(VK.c, flags: .maskCommand)
+        waitForChange(pasteboard, from: before, attempts: 10) { changed in
+            let text = changed ? pasteboard.string(forType: .string) : nil
+            then(saved, text.flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 

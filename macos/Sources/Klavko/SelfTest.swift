@@ -35,6 +35,16 @@ enum SelfTest {
             expect("convert selection", engine.convertSelection(text: "Ghbdsn")?.text == "Привіт")
             expect("transliterate", ukToLatin(text: "Київ") == "Kyiv")
             expect("change case", changeCase(text: "пРИВІТ", mode: .invert) == "Привіт")
+            expect("cycle case", cycleCase(text: "привіт світ") == "Привіт Світ")
+            expect("auto transliterate", autoTransliterate(text: "Kyiv") == "Київ")
+
+            settings.snippets = [Snippet(abbreviation: ";kl", text: "Klavko")]
+            engine.setSettings(settings: settings)
+            engine.reset()
+            engine.layoutChanged(id: "us")
+            for ch in ";kl" { _ = engine.typeChar(ch: String(ch)) }
+            let snippet = engine.boundary(ch: " ")
+            expect("expand snippet", snippet?.kind == .snippet && snippet?.insert == "Klavko ")
 
             do {
                 _ = try KlavkoEngine(layouts: [], settings: settings)

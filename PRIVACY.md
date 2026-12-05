@@ -22,7 +22,7 @@ observe your keystrokes. This document states exactly what happens with that dat
 - **Settings** (enabled languages, hotkeys, your exception list, excluded apps, snippets) are
   stored locally in `~/Library/Application Support/Klavko/`. Delete this folder to remove them.
 - **Network**: Klavko makes no network connections. No analytics, telemetry, crash reporting,
-  advertising or update checks. The only exception is the "search selection" feature: it opens
+  advertising or update checks. The only exception is the "search / translate selection" hotkeys: they open
   your default browser with the selected text, and only when you ask for it.
 - **Third parties**: none. No data is shared with anyone.
 

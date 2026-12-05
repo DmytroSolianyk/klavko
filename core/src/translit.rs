@@ -147,6 +147,24 @@ pub fn ru_to_latin(text: &str) -> String {
     })
 }
 
+/// Transliterates in the direction the text calls for: Cyrillic → Latin
+/// (ICAO if the text has letters only Russian uses, otherwise KMU 2010),
+/// Latin → Ukrainian for anything else.
+pub fn auto_transliterate(text: &str) -> String {
+    if !text.chars().any(is_cyrillic) {
+        return latin_to_uk(text);
+    }
+    let russian = text
+        .chars()
+        .flat_map(char::to_lowercase)
+        .any(|c| matches!(c, 'ы' | 'э' | 'ъ' | 'ё'));
+    if russian {
+        ru_to_latin(text)
+    } else {
+        uk_to_latin(text)
+    }
+}
+
 /// Latin → Ukrainian, reverse of KMU 2010 (best effort): `Kyiv` → `Київ`.
 pub fn latin_to_uk(text: &str) -> String {
     // Longest patterns first.
@@ -248,6 +266,13 @@ pub fn latin_to_uk(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_direction() {
+        assert_eq!(auto_transliterate("Київ"), "Kyiv");
+        assert_eq!(auto_transliterate("Объект"), "Obieekt");
+        assert_eq!(auto_transliterate("Kyiv"), "Київ");
+    }
 
     /// Examples from the KMU 2010 resolution itself.
     #[test]

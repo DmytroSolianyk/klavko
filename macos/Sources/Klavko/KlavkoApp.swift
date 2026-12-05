@@ -67,9 +67,18 @@ struct MenuContent: View {
         }
 
         Divider()
-        Text("Shift Shift — convert last word")
-        Text("Option Option — convert selection")
-        Text("Backspace after a fix — undo it")
+        Menu("Hotkeys") {
+            Text("Shift Shift — convert last word")
+            Text("Option Option — convert selection")
+            Text("Backspace after a fix — undo it")
+            Divider()
+            Text("On selected text:")
+            ForEach(TextTool.allCases, id: \.self) { Text($0.hint) }
+        }
+        Menu("Snippets (\(state.settings.snippets.count))") {
+            Button("Edit Settings File…") { state.openSettingsFile() }
+            Button("Reload Settings") { state.reloadSettings() }
+        }
 
         Divider()
         Button("About Klavko") { showAbout() }

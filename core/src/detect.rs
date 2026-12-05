@@ -121,8 +121,28 @@ pub(crate) fn split_token(token: &str) -> (&str, &str, &str) {
     (&token[..start], &token[start..end], &token[end..])
 }
 
-/// How strongly the trigram model must prefer the other language (log units).
-const MIN_MARGIN: f32 = 1.5;
+/// How eagerly words that are not in the dictionary get converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sensitivity {
+    /// Only words found in the other language's dictionary.
+    Cautious,
+    /// Dictionary words, plus clear cases judged by the letter model.
+    #[default]
+    Normal,
+    /// Also less certain cases: catches more, errs more.
+    Eager,
+}
+
+impl Sensitivity {
+    /// How strongly the trigram model must prefer the other language (log units).
+    fn min_margin(self) -> Option<f32> {
+        match self {
+            Sensitivity::Cautious => None,
+            Sensitivity::Normal => Some(1.5),
+            Sensitivity::Eager => Some(0.8),
+        }
+    }
+}
 /// A word scoring above this in its own language is considered plausible.
 const PLAUSIBLE: f32 = -2.6;
 
@@ -144,6 +164,23 @@ pub fn suggest(
     current: &Layout,
     alternatives: &[&Layout],
     exceptions: &HashSet<String>,
+) -> Option<Suggestion> {
+    suggest_with(
+        token,
+        current,
+        alternatives,
+        exceptions,
+        Sensitivity::Normal,
+    )
+}
+
+/// [`suggest`] with a chosen [`Sensitivity`].
+pub fn suggest_with(
+    token: &str,
+    current: &Layout,
+    alternatives: &[&Layout],
+    exceptions: &HashSet<String>,
+    sensitivity: Sensitivity,
 ) -> Option<Suggestion> {
     let (_, cur_word, _) = split_token(token);
     let cur_lower = cur_word.to_lowercase();
@@ -198,7 +235,8 @@ pub fn suggest(
                 let cur_score = cur_model.score(&cur_lower);
                 let alt_score = alt_model.score(&alt_lower);
                 let margin = alt_score - cur_score;
-                (cur_lower.chars().count() >= 3 && cur_score < PLAUSIBLE && margin > MIN_MARGIN)
+                let min_margin = sensitivity.min_margin()?;
+                (cur_lower.chars().count() >= 3 && cur_score < PLAUSIBLE && margin > min_margin)
                     .then_some(margin)?
             };
             Some(Suggestion {
@@ -221,6 +259,34 @@ fn is_letter_or_apostrophe(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sensitivity_levels() {
+        let (us, uk) = (Layout::us(), Layout::ukrainian());
+        let none = HashSet::new();
+        // A dictionary word converts at every level.
+        for level in [
+            Sensitivity::Cautious,
+            Sensitivity::Normal,
+            Sensitivity::Eager,
+        ] {
+            assert!(suggest_with("ghbdsn", &us, &[&uk], &none, level).is_some());
+        }
+        // Cautious never trusts the letter model alone.
+        let guessed = (1..20)
+            .map(|n| "ghbdsnfyyz".chars().take(n).collect::<String>())
+            .filter(|w| {
+                suggest_with(w, &us, &[&uk], &none, Sensitivity::Normal)
+                    .is_some_and(|s| s.confidence < 100.0)
+            })
+            .collect::<Vec<_>>();
+        for w in guessed {
+            assert_eq!(
+                suggest_with(&w, &us, &[&uk], &none, Sensitivity::Cautious),
+                None
+            );
+        }
+    }
 
     fn check(token: &str, from: &Layout, to: &Layout) -> Option<String> {
         suggest(token, from, &[to], &HashSet::new()).map(|s| s.text)

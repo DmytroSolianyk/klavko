@@ -34,7 +34,7 @@ observe your keystrokes. This document states exactly what happens with that dat
 | macOS permission | Used for |
 |---|---|
 | Input Monitoring | Observing key presses to detect the wrong layout |
-| Accessibility | Retyping the corrected word, reading the selection, switching layout |
+| Accessibility | Retyping the corrected word, reading the selection, switching layout, finding where the text cursor is (its position only, to place the layout indicator and the clipboard menu) |
 
 You can revoke both at any time in *System Settings → Privacy & Security*.
 

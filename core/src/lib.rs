@@ -15,7 +15,7 @@ pub use case::{
     change_case, cycle_case, fix_inverted_caps, fix_two_initial_caps, next_case, CaseMode,
 };
 pub use convert::{convert, detect_source, toggle};
-pub use detect::{LangModel, Suggestion};
+pub use detect::{LangModel, Sensitivity, Suggestion};
 pub use engine::{Action, ActionKind, Engine, Input, Settings};
 pub use keys::{Key, Stroke};
 pub use layout::{Lang, Layout};

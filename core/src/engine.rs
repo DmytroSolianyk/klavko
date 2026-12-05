@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::case::{fix_inverted_caps, fix_two_initial_caps};
 use crate::convert::{best_source, convert};
-use crate::detect::{split_token, suggest};
+use crate::detect::{split_token, suggest_with, Sensitivity};
 use crate::layout::Layout;
 
 /// A key event, as seen by the shell.
@@ -78,6 +78,8 @@ pub struct Settings {
     pub fix_two_initial_caps: bool,
     /// Add a word to the exceptions after it was undone this many times (0 = never).
     pub learn_after_undos: u32,
+    /// How eagerly unknown words get converted.
+    pub sensitivity: Sensitivity,
     /// Snippets: abbreviation → text it expands to at the end of a word.
     /// The abbreviation matches in any layout and ignores case.
     pub snippets: Vec<(String, String)>,
@@ -91,6 +93,7 @@ impl Default for Settings {
             fix_inverted_caps: true,
             fix_two_initial_caps: true,
             learn_after_undos: 2,
+            sensitivity: Sensitivity::Normal,
             snippets: Vec::new(),
         }
     }
@@ -340,7 +343,13 @@ impl Engine {
         if self.settings.auto_convert {
             let partners = self.partners(self.current);
             let alts: Vec<&Layout> = partners.iter().map(|&i| &self.layouts[i]).collect();
-            if let Some(s) = suggest(word, &self.layouts[self.current], &alts, &self.exceptions) {
+            if let Some(s) = suggest_with(
+                word,
+                &self.layouts[self.current],
+                &alts,
+                &self.exceptions,
+                self.settings.sensitivity,
+            ) {
                 switch_to = Some(alts[s.target].id().to_string());
                 text = Some(s.text);
             }

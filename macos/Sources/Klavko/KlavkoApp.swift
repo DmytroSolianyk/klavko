@@ -23,7 +23,7 @@ struct KlavkoApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(state: state)
+            MenuContent(state: state, clipboard: state.clipboard)
         } label: {
             Text(state.menuBarTitle)
         }
@@ -32,6 +32,7 @@ struct KlavkoApp: App {
 
 struct MenuContent: View {
     @ObservedObject var state: AppState
+    @ObservedObject var clipboard: ClipboardHistory
 
     var body: some View {
         if !state.hasPermission {
@@ -74,6 +75,19 @@ struct MenuContent: View {
             Divider()
             Text("On selected text:")
             ForEach(TextTool.allCases, id: \.self) { Text($0.hint) }
+        }
+        Menu("Clipboard") {
+            Toggle("Keep History", isOn: $state.settings.clipboardHistory)
+            if state.settings.clipboardHistory {
+                if clipboard.items.isEmpty { Text("Nothing copied yet") }
+                ForEach(Array(clipboard.items.enumerated()), id: \.offset) { _, text in
+                    Button(ClipboardHistory.title(text)) { state.copyToClipboard(text) }
+                }
+                if !clipboard.items.isEmpty { Button("Clear History") { clipboard.clear() } }
+            }
+            Divider()
+            Button("Fix Layout in Clipboard") { state.convertClipboard() }
+            Button("Transliterate Clipboard") { state.transliterateClipboard() }
         }
         Menu("Snippets (\(state.settings.snippets.count))") {
             Button("Edit Settings File…") { state.openSettingsFile() }

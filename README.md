@@ -17,6 +17,7 @@ You type `ghbdsn`, Klavko turns it into `привіт` and switches the layout f
 | Shift Shift | Convert the last word (or the word being typed) to the other layout |
 | Option Option | Convert the selected text — select a whole phrase to fix several words |
 | Backspace right after a fix | Undo it |
+| ⌃⌥V | Clipboard menu: history (1…0 to paste), paste as plain text, with fixed layout, transliterated |
 | ⌃⌥C | Change case of the selection: lower → Title → UPPER |
 | ⌃⌥I | Invert case of the selection: `пРИВІТ` → `Привіт` |
 | ⌃⌥L | Transliterate the selection: `Київ` ↔ `Kyiv` |
@@ -24,6 +25,14 @@ You type `ghbdsn`, Klavko turns it into `привіт` and switches the layout f
 | ⌃⌥T | Translate the selection in Google Translate (opens your browser) |
 
 Hotkeys become configurable in a settings window later (stage 7).
+
+### Clipboard
+
+Klavko keeps the last 20 copied texts **in memory only** (never on disk; texts that password
+managers mark as secret are skipped). Press ⌃⌥V for a menu at the mouse pointer: pick an item
+with 1…0, or paste the current clipboard as plain text, with its layout fixed or transliterated.
+The menu bar *Clipboard* submenu has the same history, *Fix Layout in Clipboard*,
+*Transliterate Clipboard* and a switch to turn history off.
 
 ### Snippets
 
@@ -115,7 +124,8 @@ Klavko — безкоштовний перемикач розкладки кла
 > **Статус: рання розробка (0.x).** На macOS вже працюють автовиправлення, скасування через
 > Backspace, гарячі клавіші (Shift Shift — останнє слово, Option Option — виділений текст;
 > на виділеному тексті: ⌃⌥C — регістр, ⌃⌥I — інвертувати регістр, ⌃⌥L — транслітерація,
-> ⌃⌥G — пошук у Google, ⌃⌥T — переклад), сніпети, виправлення Caps Lock, пауза й вимкнення
+> ⌃⌥G — пошук у Google, ⌃⌥T — переклад; ⌃⌥V — історія буфера обміну та вставка без
+> форматування, з виправленою розкладкою або транслітерацією), сніпети, виправлення Caps Lock, пауза й вимкнення
 > для окремих програм. Решта функцій додається поетапно (див. [PLAN.md](PLAN.md)).
 
 **Можливості (заплановано до версії 1.0):**

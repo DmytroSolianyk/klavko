@@ -1,13 +1,14 @@
 import AppKit
 
-/// Hotkeys that work on the selected text: Control-Option plus a letter.
+/// Control-Option hotkeys: the clipboard menu and tools for the selected text.
 /// (A settings window with a key recorder comes in stage 7.)
 enum TextTool: CaseIterable {
-    case cycleCase, invertCase, transliterate, searchWeb, translate
+    case clipboard, cycleCase, invertCase, transliterate, searchWeb, translate
 
     /// Control-Option + this key (virtual key code).
     var keyCode: Int64 {
         switch self {
+        case .clipboard: 9 // V
         case .cycleCase: 8 // C
         case .invertCase: 34 // I
         case .transliterate: 37 // L
@@ -18,6 +19,7 @@ enum TextTool: CaseIterable {
 
     var hint: String {
         switch self {
+        case .clipboard: "⌃⌥V — clipboard history and paste options"
         case .cycleCase: "⌃⌥C — change case: lower → Title → UPPER"
         case .invertCase: "⌃⌥I — iNVERT case"
         case .transliterate: "⌃⌥L — transliterate (Київ ↔ Kyiv)"

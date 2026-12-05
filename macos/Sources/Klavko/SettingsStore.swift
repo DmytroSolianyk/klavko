@@ -10,6 +10,8 @@ struct StoredSettings: Codable, Equatable {
     var learnAfterUndos: UInt32 = 2
     /// Short sound on conversion and undo.
     var playSounds = true
+    /// Remember recently copied texts (in memory only, never on disk).
+    var clipboardHistory = true
     /// Bundle ids of apps where Klavko does nothing.
     var excludedApps: [String] = []
     /// Words never converted.
@@ -28,6 +30,7 @@ struct StoredSettings: Codable, Equatable {
         fixTwoInitialCaps = try c.decodeIfPresent(Bool.self, forKey: .fixTwoInitialCaps) ?? d.fixTwoInitialCaps
         learnAfterUndos = try c.decodeIfPresent(UInt32.self, forKey: .learnAfterUndos) ?? d.learnAfterUndos
         playSounds = try c.decodeIfPresent(Bool.self, forKey: .playSounds) ?? d.playSounds
+        clipboardHistory = try c.decodeIfPresent(Bool.self, forKey: .clipboardHistory) ?? d.clipboardHistory
         excludedApps = try c.decodeIfPresent([String].self, forKey: .excludedApps) ?? d.excludedApps
         exceptions = try c.decodeIfPresent([String].self, forKey: .exceptions) ?? d.exceptions
         snippets = try c.decodeIfPresent([String: String].self, forKey: .snippets) ?? d.snippets

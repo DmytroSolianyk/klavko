@@ -1,6 +1,6 @@
 # Privacy Policy — Klavko
 
-_Last updated: 2026-12-02_
+_Last updated: 2026-12-05_
 
 Klavko is a keyboard layout switcher. To detect words typed in the wrong layout it must
 observe your keystrokes. This document states exactly what happens with that data.
@@ -17,8 +17,11 @@ observe your keystrokes. This document states exactly what happens with that dat
   or written to disk.
 - **Password fields** are ignored. When macOS reports a secure input field, Klavko does not receive
   keystrokes at all.
-- **Clipboard** is read only when you use a clipboard feature: converting a selection, clipboard history
-  or paste as plain text. Clipboard history is kept in memory only and is lost when Klavko quits.
+- **Clipboard** is read when you use a clipboard feature (converting a selection, paste as plain text)
+  and, while *Clipboard → Keep History* is on (the default), whenever you copy text, to keep the
+  last 20 copied texts. This history is kept in memory only and is lost when Klavko quits. It skips
+  items that password managers mark as concealed or transient, and nothing is recorded while Klavko
+  is paused or in an app where it is disabled. Turning history off clears it.
 - **Settings** (enabled languages, hotkeys, your exception list, excluded apps, snippets) are
   stored locally in `~/Library/Application Support/Klavko/`. Delete this folder to remove them.
 - **Network**: Klavko makes no network connections. No analytics, telemetry, crash reporting,
@@ -50,5 +53,6 @@ Questions: [GitHub Issues](https://github.com/DmytroSolianyk/klavko/issues).
 
 Klavko не збирає, не зберігає, не передає і не продає жодних персональних даних. Натискання клавіш
 обробляються лише в пам'яті й тільки для поточного слова, на диск вони не записуються. Поля паролів
-застосунок ігнорує. Історія буфера обміну зберігається тільки в пам'яті. Налаштування лежать локально
-в `~/Library/Application Support/Klavko/`. Мережевих з'єднань, аналітики й телеметрії немає.
+застосунок ігнорує. Історія буфера обміну (останні 20 скопійованих текстів) зберігається тільки
+в пам'яті, без паролів із менеджерів паролів, і вимикається в меню Clipboard → Keep History.
+Налаштування лежать локально в `~/Library/Application Support/Klavko/`. Мережевих з'єднань, аналітики й телеметрії немає.

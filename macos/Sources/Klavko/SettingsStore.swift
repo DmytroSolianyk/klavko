@@ -14,6 +14,8 @@ struct StoredSettings: Codable, Equatable {
     var excludedApps: [String] = []
     /// Words never converted.
     var exceptions: [String] = []
+    /// Snippets: abbreviation → text. Typing the abbreviation and a space expands it.
+    var snippets: [String: String] = [:]
 
     init() {}
 
@@ -28,6 +30,7 @@ struct StoredSettings: Codable, Equatable {
         playSounds = try c.decodeIfPresent(Bool.self, forKey: .playSounds) ?? d.playSounds
         excludedApps = try c.decodeIfPresent([String].self, forKey: .excludedApps) ?? d.excludedApps
         exceptions = try c.decodeIfPresent([String].self, forKey: .exceptions) ?? d.exceptions
+        snippets = try c.decodeIfPresent([String: String].self, forKey: .snippets) ?? d.snippets
     }
 }
 
@@ -37,11 +40,24 @@ enum SettingsStore {
         return base.appendingPathComponent("Klavko", isDirectory: true).appendingPathComponent("config.json")
     }
 
+    /// Loads the settings; defaults if there is no file. A file that cannot be
+    /// read is moved aside to `config.broken.json`, so saving does not lose it.
     static func load() -> StoredSettings {
-        guard let data = try? Data(contentsOf: url),
-              let settings = try? JSONDecoder().decode(StoredSettings.self, from: data)
-        else { return StoredSettings() }
-        return settings
+        guard FileManager.default.fileExists(atPath: url.path) else { return StoredSettings() }
+        do {
+            return try loadStrict()
+        } catch {
+            NSLog("Klavko: cannot read settings, using defaults: \(error.localizedDescription)")
+            let broken = url.deletingLastPathComponent().appendingPathComponent("config.broken.json")
+            try? FileManager.default.removeItem(at: broken)
+            try? FileManager.default.moveItem(at: url, to: broken)
+            return StoredSettings()
+        }
+    }
+
+    /// Loads the settings or throws if the file is missing or invalid.
+    static func loadStrict() throws -> StoredSettings {
+        try JSONDecoder().decode(StoredSettings.self, from: Data(contentsOf: url))
     }
 
     static func save(_ settings: StoredSettings) {

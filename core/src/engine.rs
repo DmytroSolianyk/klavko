@@ -43,6 +43,8 @@ pub enum ActionKind {
     Manual,
     /// Inverted Caps Lock or two initial capitals fixed.
     CaseFix,
+    /// A snippet abbreviation was expanded.
+    Snippet,
 }
 
 /// What the shell must do.
@@ -76,6 +78,9 @@ pub struct Settings {
     pub fix_two_initial_caps: bool,
     /// Add a word to the exceptions after it was undone this many times (0 = never).
     pub learn_after_undos: u32,
+    /// Snippets: abbreviation → text it expands to at the end of a word.
+    /// The abbreviation matches in any layout and ignores case.
+    pub snippets: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -86,6 +91,7 @@ impl Default for Settings {
             fix_inverted_caps: true,
             fix_two_initial_caps: true,
             learn_after_undos: 2,
+            snippets: Vec::new(),
         }
     }
 }
@@ -104,6 +110,8 @@ struct LastWord {
 struct Undo {
     original: String,
     layout_before: usize,
+    /// Count this undo towards learning an exception (not for snippets).
+    learn: bool,
 }
 
 pub struct Engine {
@@ -238,7 +246,7 @@ impl Engine {
         let last = self.last.take()?;
         let undo = last.undo?;
         let mut learned = None;
-        if self.settings.learn_after_undos > 0 {
+        if undo.learn && self.settings.learn_after_undos > 0 {
             let (_, word, _) = split_token(&undo.original);
             let key = word.to_lowercase();
             let count = self.undo_counts.entry(key.clone()).or_insert(0);
@@ -273,15 +281,17 @@ impl Engine {
         let action = if manual {
             None
         } else {
-            self.auto_action(&word, boundary)
+            self.snippet_action(&word, boundary)
+                .or_else(|| self.auto_action(&word, boundary))
         };
         let text = match &action {
             Some(a) => a.insert.trim_end_matches(boundary).to_string(),
             None => word.clone(),
         };
-        let undo = action.as_ref().map(|_| Undo {
+        let undo = action.as_ref().map(|a| Undo {
             original: word.clone(),
             layout_before: self.current,
+            learn: a.kind != ActionKind::Snippet,
         });
         if let Some(target) = action.as_ref().and_then(|a| a.switch_to.as_deref()) {
             if let Some(i) = self.layouts.iter().position(|l| l.id() == target) {
@@ -294,6 +304,34 @@ impl Engine {
             undo,
         });
         action
+    }
+
+    /// Expands `word` if it is a snippet abbreviation, typed in any layout.
+    fn snippet_action(&self, word: &str, boundary: char) -> Option<Action> {
+        if self.settings.snippets.is_empty() {
+            return None;
+        }
+        let from = &self.layouts[self.current];
+        let mut spellings = vec![word.to_lowercase()];
+        for (i, to) in self.layouts.iter().enumerate() {
+            if i != self.current {
+                spellings.push(convert(word, from, to).to_lowercase());
+            }
+        }
+        let (_, text) = self
+            .settings
+            .snippets
+            .iter()
+            .find(|(abbr, _)| !abbr.is_empty() && spellings.contains(&abbr.to_lowercase()))?;
+        Some(Action {
+            kind: ActionKind::Snippet,
+            consume_key: true,
+            delete: word.chars().count(),
+            insert: format!("{text}{boundary}"),
+            switch_to: None,
+            caps_lock_off: false,
+            learned_exception: None,
+        })
     }
 
     fn auto_action(&self, word: &str, boundary: char) -> Option<Action> {
@@ -567,6 +605,49 @@ mod tests {
             Some(("hello".into(), "us".into()))
         );
         assert_eq!(e.convert_selection("123"), None);
+    }
+
+    fn with_snippets(e: &mut Engine) {
+        let mut s = e.settings().clone();
+        s.snippets = vec![(";sig".into(), "Best regards,\nDmytro".into())];
+        e.set_settings(s);
+    }
+
+    #[test]
+    fn expands_snippet() {
+        let mut e = engine();
+        with_snippets(&mut e);
+        let actions = type_text(&mut e, ";sig ");
+        assert_eq!(actions.len(), 1);
+        let a = &actions[0];
+        assert_eq!(a.kind, ActionKind::Snippet);
+        assert_eq!((a.delete, a.insert.as_str()), (4, "Best regards,\nDmytro "));
+        assert_eq!(a.switch_to, None);
+    }
+
+    #[test]
+    fn snippet_matches_in_any_layout_and_case() {
+        let mut e = engine();
+        with_snippets(&mut e);
+        e.handle(Input::LayoutChanged("uk".into()));
+        // `;sig` typed with the Ukrainian layout on is `жішп`.
+        let actions = type_text(&mut e, "жіШп ");
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].kind, ActionKind::Snippet);
+    }
+
+    #[test]
+    fn backspace_undoes_snippet_without_learning() {
+        let mut e = engine();
+        with_snippets(&mut e);
+        for _ in 0..3 {
+            type_text(&mut e, ";sig ");
+            let undo = e.handle(Input::Backspace).expect("undo");
+            assert_eq!(undo.kind, ActionKind::Undo);
+            assert_eq!(undo.insert, ";sig ");
+            assert_eq!(undo.learned_exception, None);
+            e.handle(Input::Reset);
+        }
     }
 
     #[test]

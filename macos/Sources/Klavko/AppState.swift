@@ -101,7 +101,9 @@ final class AppState: ObservableObject {
         return EngineSettings(pairs: pairs, autoConvert: settings.autoConvert,
                               fixInvertedCaps: settings.fixInvertedCaps,
                               fixTwoInitialCaps: settings.fixTwoInitialCaps,
-                              learnAfterUndos: settings.learnAfterUndos)
+                              learnAfterUndos: settings.learnAfterUndos,
+                              snippets: settings.snippets.sorted { $0.key < $1.key }
+                                  .map { Snippet(abbreviation: $0.key, text: $0.value) })
     }
 
     private func rebuildEngine() {
@@ -201,6 +203,11 @@ final class AppState: ObservableObject {
             optionTaps.cancel()
             // Belt and braces: never trust a missed layout notification.
             syncCurrentLayout()
+            if let tool = TextTool.matching(event) {
+                guard isActive else { return false }
+                DispatchQueue.main.async { self.run(tool) }
+                return true
+            }
             return handleKey(event, engine)
         default:
             return false
@@ -259,11 +266,56 @@ final class AppState: ObservableObject {
     private func convertSelection() {
         guard let engine else { return }
         busy = true
-        SelectionConverter.run(convert: { engine.convertSelection(text: $0) }) { [weak self] converted in
-            guard let self else { return }
-            if converted, self.settings.playSounds { Sounds.play(.converted) }
-            self.busy = false
-            self.engine?.reset()
+        Selection.replace({ text in
+            engine.convertSelection(text: text).map { .init(text: $0.text, layoutID: $0.layoutId) }
+        }, done: finishSelectionTool)
+    }
+
+    /// Runs a Control-Option hotkey on the selected text.
+    private func run(_ tool: TextTool) {
+        busy = true
+        engine?.reset()
+        switch tool {
+        case .cycleCase:
+            Selection.replace({ .init(text: cycleCase(text: $0)) }, done: finishSelectionTool)
+        case .invertCase:
+            Selection.replace({ .init(text: changeCase(text: $0, mode: .invert)) }, done: finishSelectionTool)
+        case .transliterate:
+            Selection.replace({ .init(text: autoTransliterate(text: $0)) }, done: finishSelectionTool)
+        case .searchWeb, .translate:
+            Selection.read { [weak self] text in
+                if let text { WebSearch.open(tool == .searchWeb ? WebSearch.google(text) : WebSearch.translate(text)) }
+                self?.finishSelectionTool(false)
+            }
+        }
+    }
+
+    private func finishSelectionTool(_ changed: Bool) {
+        if changed, settings.playSounds { Sounds.play(.converted) }
+        busy = false
+        engine?.reset()
+    }
+
+    // MARK: - Settings file
+
+    /// Opens config.json in the default editor (snippets are edited there until stage 7).
+    func openSettingsFile() {
+        SettingsStore.save(settings)
+        NSWorkspace.shared.open(SettingsStore.url)
+    }
+
+    /// Re-reads config.json after editing it by hand.
+    func reloadSettings() {
+        do {
+            settings = try SettingsStore.loadStrict()
+            rebuildEngine()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Cannot read the settings file"
+            alert.informativeText = "\(SettingsStore.url.path)\n\n\(error.localizedDescription)\n\n"
+                + "Klavko keeps using the previous settings. Fix the file and reload again."
+            NSApplication.shared.activate()
+            alert.runModal()
         }
     }
 }

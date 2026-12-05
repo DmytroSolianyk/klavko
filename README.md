@@ -7,9 +7,38 @@ You type `ghbdsn`, Klavko turns it into `привіт` and switches the layout f
 [🇺🇦 Українською](#українською) · [Releases](https://github.com/DmytroSolianyk/klavko/releases) · [Privacy](PRIVACY.md) · [License: MIT](LICENSE)
 
 > **Status: early development (0.x).** On macOS, auto-correction, Backspace undo, the
-> convert hotkeys (Shift Shift — last word, Option Option — selection), Caps Lock fixes,
-> pause and per-app disabling already work. The rest is being added stage by stage —
-> see [PLAN.md](PLAN.md).
+> hotkeys below, Caps Lock fixes, snippets, pause and per-app disabling already work.
+> The rest is being added stage by stage — see [PLAN.md](PLAN.md).
+
+### Hotkeys (macOS)
+
+| Keys | Action |
+|---|---|
+| Shift Shift | Convert the last word (or the word being typed) to the other layout |
+| Option Option | Convert the selected text — select a whole phrase to fix several words |
+| Backspace right after a fix | Undo it |
+| ⌃⌥C | Change case of the selection: lower → Title → UPPER |
+| ⌃⌥I | Invert case of the selection: `пРИВІТ` → `Привіт` |
+| ⌃⌥L | Transliterate the selection: `Київ` ↔ `Kyiv` |
+| ⌃⌥G | Search the selection in Google (opens your browser) |
+| ⌃⌥T | Translate the selection in Google Translate (opens your browser) |
+
+Hotkeys become configurable in a settings window later (stage 7).
+
+### Snippets
+
+Until the settings window arrives, snippets live in the settings file: menu bar →
+*Snippets → Edit Settings File…*, add them to `"snippets"`, then choose *Reload Settings*.
+
+```json
+"snippets" : {
+  ";sig" : "Best regards,\nYour Name",
+  ";mail" : "you@example.com"
+}
+```
+
+Type the abbreviation and a space: Klavko replaces it with the text. The abbreviation works in any
+layout (`;sig` typed with the Ukrainian layout on is `жішп`), and Backspace right after undoes it.
 
 ## Features (planned for 1.0)
 
@@ -84,9 +113,10 @@ Klavko — безкоштовний перемикач розкладки кла
 Набираєш `ghbdsn`, а Klavko сам перетворює це на `привіт` і перемикає розкладку.
 
 > **Статус: рання розробка (0.x).** На macOS вже працюють автовиправлення, скасування через
-> Backspace, гарячі клавіші (Shift Shift — останнє слово, Option Option — виділений текст),
-> виправлення Caps Lock, пауза й вимкнення для окремих програм. Решта функцій додається
-> поетапно (див. [PLAN.md](PLAN.md)).
+> Backspace, гарячі клавіші (Shift Shift — останнє слово, Option Option — виділений текст;
+> на виділеному тексті: ⌃⌥C — регістр, ⌃⌥I — інвертувати регістр, ⌃⌥L — транслітерація,
+> ⌃⌥G — пошук у Google, ⌃⌥T — переклад), сніпети, виправлення Caps Lock, пауза й вимкнення
+> для окремих програм. Решта функцій додається поетапно (див. [PLAN.md](PLAN.md)).
 
 **Можливості (заплановано до версії 1.0):**
 - автоматичне виправлення слів, набраних не в тій розкладці (EN ↔ UA ↔ RU);

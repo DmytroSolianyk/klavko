@@ -83,6 +83,23 @@ fn sentence_case(text: &str) -> String {
     out
 }
 
+/// The next mode of the "change case" hotkey: `lower` → `Title` → `UPPER` → `lower`.
+/// Any other mix (`Привіт світ`) goes to `UPPER`.
+pub fn next_case(text: &str) -> CaseMode {
+    if text == change_case(text, CaseMode::Upper) {
+        CaseMode::Lower
+    } else if text == change_case(text, CaseMode::Lower) {
+        CaseMode::Title
+    } else {
+        CaseMode::Upper
+    }
+}
+
+/// Applies [`next_case`]: what one press of the "change case" hotkey does.
+pub fn cycle_case(text: &str) -> String {
+    change_case(text, next_case(text))
+}
+
 /// Fixes a word typed with Caps Lock on by mistake: `пРИВІТ` → `Привіт`.
 /// The word must start with a lowercase letter followed by at least two
 /// letters that are all uppercase. Returns `None` if nothing to fix.
@@ -128,6 +145,16 @@ pub fn fix_two_initial_caps(word: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_cycle() {
+        assert_eq!(cycle_case("привіт світ"), "Привіт Світ");
+        assert_eq!(cycle_case("Привіт Світ"), "ПРИВІТ СВІТ");
+        assert_eq!(cycle_case("ПРИВІТ СВІТ"), "привіт світ");
+        assert_eq!(cycle_case("Привіт світ"), "ПРИВІТ СВІТ");
+        assert_eq!(cycle_case("don't stop"), "Don't Stop");
+        assert_eq!(cycle_case("123"), "123");
+    }
 
     #[test]
     fn modes() {

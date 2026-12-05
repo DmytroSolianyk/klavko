@@ -60,6 +60,13 @@ pub struct LayoutPair {
     pub second: String,
 }
 
+/// A snippet: `abbreviation` expands to `text` at the end of a word.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Snippet {
+    pub abbreviation: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EngineSettings {
     pub pairs: Vec<LayoutPair>,
@@ -67,6 +74,7 @@ pub struct EngineSettings {
     pub fix_inverted_caps: bool,
     pub fix_two_initial_caps: bool,
     pub learn_after_undos: u32,
+    pub snippets: Vec<Snippet>,
 }
 
 impl From<EngineSettings> for core::Settings {
@@ -77,6 +85,11 @@ impl From<EngineSettings> for core::Settings {
             fix_inverted_caps: s.fix_inverted_caps,
             fix_two_initial_caps: s.fix_two_initial_caps,
             learn_after_undos: s.learn_after_undos,
+            snippets: s
+                .snippets
+                .into_iter()
+                .map(|x| (x.abbreviation, x.text))
+                .collect(),
         }
     }
 }
@@ -93,6 +106,11 @@ impl From<core::Settings> for EngineSettings {
             fix_inverted_caps: s.fix_inverted_caps,
             fix_two_initial_caps: s.fix_two_initial_caps,
             learn_after_undos: s.learn_after_undos,
+            snippets: s
+                .snippets
+                .into_iter()
+                .map(|(abbreviation, text)| Snippet { abbreviation, text })
+                .collect(),
         }
     }
 }
@@ -103,6 +121,7 @@ pub enum ActionKind {
     Undo,
     Manual,
     CaseFix,
+    Snippet,
 }
 
 /// What the shell must do in response to a key event.
@@ -130,6 +149,7 @@ impl From<core::Action> for EngineAction {
                 core::ActionKind::Undo => ActionKind::Undo,
                 core::ActionKind::Manual => ActionKind::Manual,
                 core::ActionKind::CaseFix => ActionKind::CaseFix,
+                core::ActionKind::Snippet => ActionKind::Snippet,
             },
             consume_key: a.consume_key,
             delete: u32::try_from(a.delete).unwrap_or(u32::MAX),
@@ -246,6 +266,18 @@ pub fn default_settings() -> EngineSettings {
 #[uniffi::export]
 pub fn change_case(text: String, mode: CaseMode) -> String {
     core::change_case(&text, mode.into())
+}
+
+/// One press of the "change case" hotkey: lower → Title → UPPER → lower.
+#[uniffi::export]
+pub fn cycle_case(text: String) -> String {
+    core::cycle_case(&text)
+}
+
+/// Transliterates Cyrillic → Latin or Latin → Ukrainian, whichever fits.
+#[uniffi::export]
+pub fn auto_transliterate(text: String) -> String {
+    core::auto_transliterate(&text)
 }
 
 #[uniffi::export]

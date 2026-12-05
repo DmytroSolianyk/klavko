@@ -94,6 +94,20 @@ enum Selection {
         }
     }
 
+    /// Pastes `text` as plain text. With `restore`, the clipboard gets its previous
+    /// content back afterwards; otherwise `text` stays on it.
+    static func paste(_ text: String, restore: Bool, done: @escaping () -> Void) {
+        let pasteboard = NSPasteboard.general
+        let saved = restore ? snapshot(pasteboard) : []
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        TextOutput.press(VK.v, flags: .maskCommand)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if restore { Selection.restore(saved, to: pasteboard) }
+            done()
+        }
+    }
+
     /// Reads the selection without changing it; `nil` if nothing is selected.
     static func read(_ done: @escaping (String?) -> Void) {
         let pasteboard = NSPasteboard.general

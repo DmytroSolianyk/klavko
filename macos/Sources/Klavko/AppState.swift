@@ -16,8 +16,11 @@ final class AppState: ObservableObject {
             guard settings != oldValue else { return }
             SettingsStore.save(settings)
             engine?.setSettings(settings: engineSettings())
+            if settings.clipboardHistory != oldValue.clipboardHistory { updateClipboardHistory() }
         }
     }
+    let clipboard = ClipboardHistory()
+    private let clipboardMenu = ClipboardMenu()
 
     private var engine: KlavkoEngine? {
         didSet { engineLayoutID = nil }
@@ -57,6 +60,11 @@ final class AppState: ObservableObject {
     private func start() {
         rebuildEngine()
         observeSystem()
+        clipboard.shouldRecord = { [weak self] in
+            guard let self else { return false }
+            return !self.busy && !self.isPaused && !self.isFrontAppExcluded
+        }
+        updateClipboardHistory()
         if AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
             startTap()
         } else {
@@ -273,9 +281,12 @@ final class AppState: ObservableObject {
 
     /// Runs a Control-Option hotkey on the selected text.
     private func run(_ tool: TextTool) {
+        if tool == .clipboard { return showClipboardMenu() }
         busy = true
         engine?.reset()
         switch tool {
+        case .clipboard:
+            break
         case .cycleCase:
             Selection.replace({ .init(text: cycleCase(text: $0)) }, done: finishSelectionTool)
         case .invertCase:
@@ -292,8 +303,77 @@ final class AppState: ObservableObject {
 
     private func finishSelectionTool(_ changed: Bool) {
         if changed, settings.playSounds { Sounds.play(.converted) }
+        clipboard.skipCurrent()
         busy = false
         engine?.reset()
+    }
+
+    // MARK: - Clipboard
+
+    private func updateClipboardHistory() {
+        if settings.clipboardHistory { clipboard.start() } else { clipboard.stop() }
+    }
+
+    /// The ⌃⌥V popup: history items (1…0 to pick) and paste options.
+    private func showClipboardMenu() {
+        engine?.reset()
+        typealias Entry = ClipboardMenu.Entry
+        var entries: [Entry?] = []
+        if !settings.clipboardHistory {
+            entries.append(Entry(title: "Clipboard history is off", enabled: false))
+        } else if clipboard.items.isEmpty {
+            entries.append(Entry(title: "Nothing copied yet", enabled: false))
+        }
+        for (i, text) in clipboard.items.enumerated() {
+            entries.append(Entry(title: ClipboardHistory.title(text), key: i < 10 ? String((i + 1) % 10) : "") {
+                [weak self] in self?.paste(text, restore: false)
+            })
+        }
+        entries.append(nil)
+        let current = NSPasteboard.general.string(forType: .string)
+        let fixed = current.flatMap { engine?.convertSelection(text: $0) }
+        let translit = current.map { autoTransliterate(text: $0) }
+        entries.append(Entry(title: "Paste as Plain Text", key: "p", enabled: current != nil) { [weak self] in
+            if let current { self?.paste(current, restore: true) }
+        })
+        entries.append(Entry(title: "Paste with Fixed Layout", key: "l", enabled: fixed != nil) { [weak self] in
+            if let fixed { self?.paste(fixed.text, restore: true, layoutID: fixed.layoutId) }
+        })
+        entries.append(Entry(title: "Paste Transliterated", key: "t", enabled: translit != nil) { [weak self] in
+            if let translit { self?.paste(translit, restore: true) }
+        })
+        if !clipboard.items.isEmpty {
+            entries.append(nil)
+            entries.append(Entry(title: "Clear History") { [weak self] in self?.clipboard.clear() })
+        }
+        clipboardMenu.show(entries)
+    }
+
+    private func paste(_ text: String, restore: Bool, layoutID: String? = nil) {
+        busy = true
+        Selection.paste(text, restore: restore) { [weak self] in
+            if let layoutID { InputSources.select(id: layoutID) }
+            self?.finishSelectionTool(false)
+        }
+    }
+
+    /// Menu bar: put a history item back on the clipboard.
+    func copyToClipboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Menu bar: fix the layout of the text on the clipboard (`Ghbdsn` → `Привіт`).
+    func convertClipboard() {
+        guard let text = NSPasteboard.general.string(forType: .string),
+              let fixed = engine?.convertSelection(text: text) else { return }
+        copyToClipboard(fixed.text)
+    }
+
+    /// Menu bar: transliterate the text on the clipboard.
+    func transliterateClipboard() {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        copyToClipboard(autoTransliterate(text: text))
     }
 
     // MARK: - Settings file

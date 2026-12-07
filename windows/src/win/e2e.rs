@@ -255,12 +255,9 @@ pub fn run() -> ExitCode {
         thread::sleep(Duration::from_millis(500));
         const CTRL: u16 = 0x1D;
         const ALT: u16 = 0x38;
-        set_selected(edit, "Ghbdsn cdsn");
-        keys(&[(CTRL, true), (CTRL, false), (CTRL, true), (CTRL, false)]);
-        thread::sleep(Duration::from_millis(1500));
-        let selection = text(edit);
-        let selection_layout = foreground_layout();
+        // Transliterate first, then convert: the order must not matter.
         set_selected(edit, "Київ");
+        thread::sleep(Duration::from_millis(100));
         keys(&[
             (CTRL, true),
             (ALT, true),
@@ -271,6 +268,12 @@ pub fn run() -> ExitCode {
         ]);
         thread::sleep(Duration::from_millis(1500));
         let translit = text(edit);
+        set_selected(edit, "Ghbdsn cdsn");
+        thread::sleep(Duration::from_millis(100));
+        keys(&[(CTRL, true), (CTRL, false), (CTRL, true), (CTRL, false)]);
+        thread::sleep(Duration::from_millis(1500));
+        let selection = text(edit);
+        let selection_layout = foreground_layout();
         let kept = clipboard::text(owner).unwrap_or_default();
 
         // SAFETY: our own window; posting to a window owned by the test thread.

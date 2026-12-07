@@ -98,6 +98,7 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
         };
         trace(&format!("tool {action:?}: start"));
         wait_for_modifiers_up();
+        trace(&format!("focus: {}", super::focus::focused_class()));
         let saved = clipboard::snapshot(owner);
         let selected = copy_selection(owner);
         trace(if selected.is_some() {

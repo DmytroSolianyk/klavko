@@ -58,6 +58,15 @@ fn focused_window() -> HWND {
     }
 }
 
+/// Window class of the focused control (for tracing).
+pub fn focused_class() -> String {
+    let hwnd = focused_window();
+    let mut class = [0u16; 64];
+    // SAFETY: the buffer size is passed in.
+    let n = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+    String::from_utf16_lossy(&class[..n.max(0) as usize])
+}
+
 /// A classic Win32 password box (`Edit` with `ES_PASSWORD`). Instant, but
 /// only for native controls; browsers and modern apps need UI Automation.
 pub fn is_win32_password() -> bool {

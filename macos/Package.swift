@@ -12,7 +12,7 @@ let package = Package(
             dependencies: ["klavko_ffiFFI"],
             path: "Sources/Klavko",
             linkerSettings: [
-                .unsafeFlags(["-L../target/release", "-lklavko_ffi"]),
+                .unsafeFlags(["-L../build/lib", "-lklavko_ffi"]),
             ]
         ),
     ]

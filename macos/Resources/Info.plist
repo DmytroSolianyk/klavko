@@ -4,13 +4,23 @@
 <dict>
     <key>CFBundleName</key><string>Klavko</string>
     <key>CFBundleDisplayName</key><string>Klavko</string>
-    <key>CFBundleIdentifier</key><string>com.klavko.app</string>
+    <key>CFBundleIdentifier</key><string>io.github.dmytrosolianyk.klavko</string>
     <key>CFBundleExecutable</key><string>Klavko</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>13</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>uk</string>
+    </array>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Dmytro Solianyk. MIT License.</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict>
 </plist>

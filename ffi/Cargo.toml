@@ -3,6 +3,10 @@ name = "klavko-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "UniFFI bindings of klavko-core for the native Klavko shells"
+publish = false
 
 [lib]
 crate-type = ["staticlib", "lib"]
@@ -14,4 +18,5 @@ path = "uniffi-bindgen.rs"
 
 [dependencies]
 klavko-core = { path = "../core" }
+thiserror = "2.0.21"
 uniffi = { version = "0.33.0", features = ["cli"] }

@@ -297,6 +297,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "klavko-windows"
+version = "0.1.0"
+dependencies = [
+ "klavko-core",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -9,6 +9,10 @@ pub enum Step {
     Backspace(usize),
     /// Type text as Unicode key events (`KEYEVENTF_UNICODE`), one UTF-16 unit each.
     Type(Vec<u16>),
+    /// Press Enter (a typed `\n`) or Tab (`\t`): as Unicode characters
+    /// many apps would not treat them as those keys.
+    Enter,
+    Tab,
     /// Switch the active window to this layout id.
     SwitchLayout(String),
     /// Turn Caps Lock off.
@@ -25,8 +29,24 @@ pub fn steps(action: &Action) -> Vec<Step> {
     if action.delete > 0 {
         out.push(Step::Backspace(action.delete));
     }
-    if !action.insert.is_empty() {
-        out.push(Step::Type(action.insert.encode_utf16().collect()));
+    let mut run = String::new();
+    for c in action.insert.chars() {
+        let key = match c {
+            '\n' => Step::Enter,
+            '\t' => Step::Tab,
+            _ => {
+                run.push(c);
+                continue;
+            }
+        };
+        if !run.is_empty() {
+            out.push(Step::Type(run.encode_utf16().collect()));
+            run.clear();
+        }
+        out.push(key);
+    }
+    if !run.is_empty() {
+        out.push(Step::Type(run.encode_utf16().collect()));
     }
     if let Some(id) = &action.switch_to {
         out.push(Step::SwitchLayout(id.clone()));
@@ -64,6 +84,15 @@ mod tests {
                 Step::SwitchLayout("uk".into()),
             ]
         );
+    }
+
+    #[test]
+    fn enter_and_tab_are_keys() {
+        let s = steps(&action(3, "ok\n"));
+        assert_eq!(s[1], Step::Type("ok".encode_utf16().collect()));
+        assert_eq!(s[2], Step::Enter);
+        let s = steps(&action(0, "\ta"));
+        assert_eq!(s[0], Step::Tab);
     }
 
     #[test]

@@ -10,6 +10,9 @@ use klavko_core::Layout;
 use windows_sys::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM,
 };
+use windows_sys::Win32::System::DataExchange::{
+    AddClipboardFormatListener, RemoveClipboardFormatListener,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -21,12 +24,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, RegisterWindowMessageW, SetWindowsHookExW, TranslateMessage,
     UnhookWindowsHookEx, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT,
     LLKHF_EXTENDED, MSG, SW_SHOWNORMAL, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
 };
 
 use super::focus::{self, FieldWatcher};
-use super::{layouts, selection, send, tray, wide};
+use super::{clipboard, layouts, popup, selection, send, tray, wide};
+use crate::clips::{self, Choice, History};
 use crate::config::Config;
 use crate::controller::{Command, Controller, KeyEvent};
 use crate::output::steps;
@@ -37,8 +41,10 @@ use crate::vk::classify;
 const WM_TRAY: u32 = WM_APP + 1;
 /// Commands queued by the hook that can wait (tray update, saving settings).
 const WM_DEFERRED: u32 = WM_APP + 2;
-/// A selection tool finished.
+/// A selection tool or a paste from the clipboard menu finished.
 const WM_TOOL_DONE: u32 = WM_APP + 3;
+/// Show the clipboard menu (the hotkey's modifiers are up by now).
+const WM_CLIPBOARD_MENU: u32 = WM_APP + 4;
 
 struct App {
     hwnd: HWND,
@@ -55,8 +61,11 @@ struct App {
     /// Last layout id that made us re-read the layouts, so an unsupported
     /// layout (e.g. German) does not trigger a re-read on every key.
     reloaded_for: String,
-    /// A selection tool is running: keys pass through untouched.
+    /// A selection tool or the clipboard menu is running: keys pass through
+    /// untouched and clipboard changes are not recorded.
     busy: bool,
+    /// Clipboard history, in memory only.
+    history: History,
 }
 
 thread_local! {
@@ -113,7 +122,10 @@ impl App {
             taskbar_created,
             reloaded_for: String::new(),
             busy: false,
+            history: History::default(),
         };
+        // SAFETY: our own window; the listener goes away with it.
+        unsafe { AddClipboardFormatListener(hwnd) };
         app.refresh_tray(true);
         app.foreground_changed();
         app
@@ -147,6 +159,44 @@ impl App {
             c.reset();
         }
         self.refresh_tray(false);
+    }
+
+    /// Whether a clipboard change now should go into the history.
+    fn recording(&self) -> bool {
+        self.config.clipboard_history && !self.paused && !self.excluded && !self.busy
+    }
+
+    fn menu_state(&self) -> tray::MenuState {
+        tray::MenuState {
+            title: format!("Klavko — {}", tray::label(self.current_lang())),
+            auto_convert: self.config.auto_convert,
+            paused: self.paused,
+            keep_history: self.config.clipboard_history,
+            history: self.history.items().to_vec(),
+        }
+    }
+
+    /// Puts text on the clipboard as if the user copied it.
+    fn copy(&self, text: &str) {
+        clipboard::set_text(self.hwnd, text, false);
+    }
+
+    /// A choice from the clipboard menu (0 = closed without a choice).
+    fn clipboard_chosen(&mut self, id: usize, current: Option<&str>) {
+        let choice = Choice::from_id(id);
+        if choice == Some(Choice::Clear) {
+            self.history.clear();
+        }
+        let paste = match (choice, &self.controller) {
+            (Some(choice), Some(c)) => {
+                clips::paste(choice, &self.history, current, &c.selection_engine())
+            }
+            _ => None,
+        };
+        match paste {
+            Some(p) => selection::paste(p, self.hwnd, WM_TOOL_DONE),
+            None => self.busy = false,
+        }
     }
 
     fn save_config(&self) {
@@ -225,8 +275,19 @@ impl App {
                         selection::run(action, c.selection_engine(), self.hwnd, WM_TOOL_DONE);
                     }
                 }
-                // The clipboard menu comes in stage 9.4.
-                Command::Hotkey(_) => {}
+                Command::Hotkey(_) => {
+                    // The clipboard menu: shown once the hotkey's keys are released.
+                    self.busy = true;
+                    if let Some(c) = &mut self.controller {
+                        c.reset();
+                    }
+                    let hwnd = self.hwnd as usize;
+                    std::thread::spawn(move || {
+                        selection::wait_for_modifiers_up();
+                        // SAFETY: posting to the app window is always allowed.
+                        unsafe { PostMessageW(hwnd as HWND, WM_CLIPBOARD_MENU, 0, 0) };
+                    });
+                }
             }
         }
     }
@@ -264,6 +325,38 @@ impl App {
             tray::cmd::QUIT => unsafe {
                 DestroyWindow(self.hwnd);
             },
+            tray::cmd::KEEP_HISTORY => {
+                self.config.clipboard_history = !self.config.clipboard_history;
+                if !self.config.clipboard_history {
+                    self.history.clear();
+                }
+                self.save_config();
+            }
+            tray::cmd::CLEAR_HISTORY => self.history.clear(),
+            tray::cmd::FIX_CLIPBOARD | tray::cmd::TRANSLITERATE_CLIPBOARD => {
+                let choice = if cmd == tray::cmd::FIX_CLIPBOARD {
+                    Choice::FixedLayout
+                } else {
+                    Choice::Transliterated
+                };
+                let current = clipboard::text(self.hwnd);
+                let fixed = self.controller.as_ref().and_then(|c| {
+                    clips::paste(
+                        choice,
+                        &self.history,
+                        current.as_deref(),
+                        &c.selection_engine(),
+                    )
+                });
+                if let Some(p) = fixed {
+                    self.copy(&p.text);
+                }
+            }
+            n if n >= tray::cmd::COPY_ITEM => {
+                if let Some(text) = self.history.get(n - tray::cmd::COPY_ITEM) {
+                    self.copy(text);
+                }
+            }
             _ => {}
         }
     }
@@ -335,12 +428,8 @@ unsafe extern "system" fn window_proc(
         WM_TRAY => {
             let event = (lparam & 0xFFFF) as u32;
             if matches!(event, WM_LBUTTONUP | WM_RBUTTONUP) {
-                let state = with_app(|app| {
-                    let title = format!("Klavko — {}", tray::label(app.current_lang()));
-                    (title, app.config.auto_convert, app.paused)
-                });
-                if let Some((title, auto, paused)) = state {
-                    let cmd = tray::menu(hwnd, &title, auto, paused);
+                if let Some(state) = with_app(|app| app.menu_state()) {
+                    let cmd = tray::menu(hwnd, &state);
                     with_app(|app| app.menu_command(cmd));
                 }
             }
@@ -354,6 +443,39 @@ unsafe extern "system" fn window_proc(
                 }
                 app.refresh_tray(false);
             });
+            0
+        }
+        WM_CLIPBOARD_MENU => {
+            // Clipboard reads and the menu loop run without the app borrowed:
+            // both may handle other messages (and hook calls) meanwhile.
+            let current = clipboard::text(hwnd);
+            let entries = with_app(|app| {
+                let engine = app.controller.as_ref()?.selection_engine();
+                Some(clips::menu(
+                    &app.history,
+                    app.config.clipboard_history,
+                    current.as_deref(),
+                    &engine,
+                ))
+            })
+            .flatten();
+            let Some(entries) = entries else {
+                with_app(|app| app.busy = false);
+                return 0;
+            };
+            let previous = GetForegroundWindow();
+            let at = popup::menu_point(previous);
+            let chosen = popup::show(hwnd, &entries, at, previous);
+            super::trace(&format!("clipboard menu: {chosen}"));
+            with_app(|app| app.clipboard_chosen(chosen, current.as_deref()));
+            0
+        }
+        WM_CLIPBOARDUPDATE => {
+            if with_app(|app| app.recording()) == Some(true) {
+                if let Some(text) = clipboard::text_for_history(hwnd) {
+                    with_app(|app| app.history.push(&text));
+                }
+            }
             0
         }
         WM_DEFERRED => {
@@ -476,7 +598,10 @@ pub fn start(hwnd: HWND, config: Config, config_path: Option<PathBuf>, with_tray
 
 /// Tears down the app state (removes the tray icon).
 pub fn stop() {
-    APP.with(|cell| cell.borrow_mut().take());
+    if let Some(app) = APP.with(|cell| cell.borrow_mut().take()) {
+        // SAFETY: removing the listener added in `App::new`.
+        unsafe { RemoveClipboardFormatListener(app.hwnd) };
+    }
 }
 
 /// Runs messages until the window is destroyed or `WM_QUIT` arrives.

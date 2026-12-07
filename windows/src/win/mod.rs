@@ -5,6 +5,7 @@ pub mod clipboard;
 pub mod e2e;
 pub mod focus;
 pub mod layouts;
+pub mod popup;
 pub mod selection;
 pub mod self_test;
 pub mod send;

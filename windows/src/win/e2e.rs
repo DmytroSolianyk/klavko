@@ -16,12 +16,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, ShowWindow, SW_SHOW,
-    WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
+    SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::layouts::{self, Loaded};
-use super::{app, wide};
+use super::{app, clipboard, wide};
 use crate::config::Config;
 
 unsafe extern "system" fn test_window_proc(
@@ -75,6 +76,26 @@ fn press(scans: &[u16]) {
     }
 }
 
+/// Key down (`true`) and up events by scan code, in order.
+fn keys(events: &[(u16, bool)]) {
+    for &(scan, down) in events {
+        let input = [scan_input(scan, !down)];
+        // SAFETY: valid INPUT array.
+        unsafe { SendInput(1, input.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// Replaces the text box contents and selects all of it.
+fn set_selected(edit: Handle, text: &str) {
+    const EM_SETSEL: u32 = 0x00B1;
+    // SAFETY: messages to a control of the test thread, which is pumping messages.
+    unsafe {
+        SetWindowTextW(edit.hwnd(), wide(text).as_ptr());
+        SendMessageW(edit.hwnd(), EM_SETSEL, 0, -1);
+    }
+}
+
 fn text(edit: Handle) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: the buffer size is passed in; GetWindowTextW on another thread's
@@ -91,7 +112,18 @@ fn foreground_layout() -> String {
     }
 }
 
+struct Results {
+    converted: String,
+    layout: String,
+    undone: String,
+    selection: String,
+    selection_layout: String,
+    translit: String,
+    kept: String,
+}
+
 pub fn run() -> ExitCode {
+    super::enable_trace();
     let (Some(us), Some(uk)) = (Loaded::new("00000409"), Loaded::new("00020422")) else {
         println!("FAIL load layouts");
         return ExitCode::FAILURE;
@@ -200,24 +232,80 @@ pub fn run() -> ExitCode {
         press(&[0x0E]); // Backspace
         thread::sleep(Duration::from_millis(500));
         let undone = text(edit);
+
+        // Selection tools. The user's clipboard must survive them.
+        // The test window owns the clipboard: its thread runs the message loop.
+        let owner = window.hwnd();
+        clipboard::set_text(owner, "keep me", false);
+        thread::sleep(Duration::from_millis(500));
+        const CTRL: u16 = 0x1D;
+        const ALT: u16 = 0x38;
+        // Transliterate first, then convert: the order must not matter.
+        set_selected(edit, "Київ");
+        thread::sleep(Duration::from_millis(100));
+        keys(&[
+            (CTRL, true),
+            (ALT, true),
+            (0x26, true),
+            (0x26, false),
+            (ALT, false),
+            (CTRL, false),
+        ]);
+        thread::sleep(Duration::from_millis(1500));
+        let translit = text(edit);
+        set_selected(edit, "Ghbdsn cdsn");
+        thread::sleep(Duration::from_millis(100));
+        keys(&[(CTRL, true), (CTRL, false), (CTRL, true), (CTRL, false)]);
+        thread::sleep(Duration::from_millis(1500));
+        let selection = text(edit);
+        let selection_layout = foreground_layout();
+        let kept = clipboard::text(owner).unwrap_or_default();
+
         // SAFETY: posting to a window owned by the test thread.
         unsafe { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0) };
-        (converted, layout, undone)
+        Results {
+            converted,
+            layout,
+            undone,
+            selection,
+            selection_layout,
+            translit,
+            kept,
+        }
     });
 
     app::message_loop();
     drop(hooks);
     app::stop();
-    let (converted, layout, undone) = typist.join().unwrap_or_default();
+    let Ok(r) = typist.join() else {
+        println!("FAIL typing thread");
+        return ExitCode::FAILURE;
+    };
 
     let mut failures = 0;
     let mut expect = |name: &str, ok: bool, got: &str| {
         println!("{} {name} (got {got:?})", if ok { "ok  " } else { "FAIL" });
         failures += usize::from(!ok);
     };
-    expect("ghbdsn → привіт", converted == "привіт ", &converted);
-    expect("window switched to Ukrainian", layout == uk_id, &layout);
-    expect("Backspace undoes", undone == "ghbdsn ", &undone);
+    expect("ghbdsn → привіт", r.converted == "привіт ", &r.converted);
+    expect("window switched to Ukrainian", r.layout == uk_id, &r.layout);
+    expect("Backspace undoes", r.undone == "ghbdsn ", &r.undone);
+    expect(
+        "Ctrl Ctrl converts the selection",
+        r.selection == "Привіт світ",
+        &r.selection,
+    );
+    expect(
+        "…and switches to Ukrainian",
+        r.selection_layout == uk_id,
+        &r.selection_layout,
+    );
+    expect(
+        "Ctrl+Alt+L transliterates",
+        r.translit == "Kyiv",
+        &r.translit,
+    );
+    expect("clipboard restored", r.kept == "keep me", &r.kept);
     // Keep the layouts loaded until here.
     drop((us, uk));
 

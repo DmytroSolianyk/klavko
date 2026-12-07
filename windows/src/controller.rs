@@ -3,10 +3,12 @@
 //! Pure logic (no Windows calls), so the whole typing path is tested on every OS:
 //! the hook classifies a key, the controller decides, the shell executes.
 
-use klavko_core::{Action, Engine, Input, Layout, Stroke};
+use std::collections::{HashMap, HashSet};
+
+use klavko_core::{Action, Engine, Input, Key, Layout, Stroke};
 
 use crate::config::Config;
-use crate::hotkeys::{HotkeyAction, HotkeyMatcher, Modifier};
+use crate::hotkeys::{Hotkey, HotkeyAction, HotkeyMatcher, Modifier};
 use crate::vk::KeyClass;
 
 /// What is known about the focused text field.
@@ -69,12 +71,17 @@ pub struct Controller {
     matcher: HotkeyMatcher,
     current: String,
     pending_switch: Option<PendingSwitch>,
+    /// Keys that type a character with AltGr (= Ctrl+Alt), by layout id.
+    altgr: HashMap<String, HashSet<Key>>,
 }
 
 impl Controller {
     /// `layouts` are the installed layouts Klavko handles; at least one.
     pub fn new(layouts: Vec<Layout>, config: Config) -> Self {
-        let engine = Engine::new(layouts.clone(), config.engine_settings(&ids(&layouts)));
+        let mut engine = Engine::new(layouts.clone(), config.engine_settings(&ids(&layouts)));
+        for word in &config.exceptions {
+            engine.add_exception(word);
+        }
         let current = layouts
             .first()
             .map(|l| l.id().to_string())
@@ -86,7 +93,26 @@ impl Controller {
             matcher: HotkeyMatcher::default(),
             current,
             pending_switch: None,
+            altgr: HashMap::new(),
         }
+    }
+
+    /// Keys that type a character with AltGr in this layout. Ctrl+Alt hotkeys on
+    /// these keys are left alone, so the characters can still be typed
+    /// (e.g. Polish AltGr+C = ć).
+    pub fn set_altgr_keys(&mut self, layout: &str, keys: HashSet<Key>) {
+        self.altgr.insert(layout.to_string(), keys);
+    }
+
+    /// A separate engine with the same layouts and settings, for selection
+    /// tools that run on another thread.
+    pub fn selection_engine(&self) -> Engine {
+        let mut e = Engine::new(
+            self.layouts.clone(),
+            self.config.engine_settings(&ids(&self.layouts)),
+        );
+        e.handle(Input::LayoutChanged(self.current.clone()));
+        e
     }
 
     pub fn config(&self) -> &Config {
@@ -106,7 +132,9 @@ impl Controller {
     /// Replaces the layouts (the user installed or removed one).
     pub fn set_layouts(&mut self, layouts: Vec<Layout>) {
         let current = self.current.clone();
+        let altgr = std::mem::take(&mut self.altgr);
         *self = Self::new(layouts, self.config.clone());
+        self.altgr = altgr;
         self.engine.handle(Input::LayoutChanged(current.clone()));
         self.current = current;
     }
@@ -148,7 +176,8 @@ impl Controller {
 
         let chord = self.matcher.key_down(&key_code(ev.class));
         if let Some(chord) = chord {
-            if let Some(action) = self.config.action_for(&chord) {
+            let typing = self.is_altgr_char(&chord, ev.class);
+            if let Some(action) = self.config.action_for(&chord).filter(|_| !typing) {
                 if ev.enabled && ev.field != Field::Password {
                     out.consume = true;
                     self.hotkey(action, ev.time_ms, &mut out);
@@ -234,6 +263,20 @@ impl Controller {
         self.engine.handle(Input::LayoutChanged(layout.to_string()));
         out.commands
             .push(Command::LayoutChanged(layout.to_string()));
+    }
+
+    /// Ctrl+Alt+key that types a character in the current layout (AltGr).
+    fn is_altgr_char(&self, chord: &Hotkey, class: KeyClass) -> bool {
+        let (Hotkey::Chord { modifiers, .. }, KeyClass::Char(key)) = (chord, class) else {
+            return false;
+        };
+        modifiers.contains(Modifier::Ctrl)
+            && modifiers.contains(Modifier::Alt)
+            && !modifiers.contains(Modifier::Win)
+            && self
+                .altgr
+                .get(&self.current)
+                .is_some_and(|keys| keys.contains(&key))
     }
 
     /// The character a key types in the current layout, with Shift and Caps Lock.
@@ -423,6 +466,56 @@ mod tests {
         assert_eq!(o, Outcome::default());
         s.ev(ctrl, false);
         assert_eq!(s.space(), Outcome::default());
+    }
+
+    #[test]
+    fn altgr_characters_win_over_hotkeys() {
+        let mut s = Sim::new();
+        s.c.set_altgr_keys("us", HashSet::from([Key::KeyC]));
+        let ctrl = KeyClass::Modifier(Modifier::Ctrl);
+        let alt = KeyClass::Modifier(Modifier::Alt);
+        s.ev(ctrl, true);
+        s.ev(alt, true);
+        assert_eq!(s.ev(KeyClass::Char(Key::KeyC), true), Outcome::default());
+        let o = s.ev(KeyClass::Char(Key::KeyL), true);
+        assert_eq!(
+            o.commands,
+            vec![Command::Hotkey(HotkeyAction::Transliterate)]
+        );
+    }
+
+    #[test]
+    fn exceptions_from_the_config_are_respected() {
+        let config = Config {
+            exceptions: vec!["ghbdsn".into()],
+            ..Config::default()
+        };
+        let layouts = vec![Layout::us(), Layout::ukrainian()];
+        let mut s = Sim::new();
+        s.c = Controller::new(layouts, config);
+        s.type_keys(&GHBDSN);
+        assert_eq!(s.space(), Outcome::default());
+    }
+
+    #[test]
+    fn snippets_expand() {
+        let mut s = Sim::new();
+        let mut config = Config::default();
+        config.snippets.insert(";kl".into(), "Klavko".into());
+        s.c.set_config(config);
+        s.type_keys(&[Key::Semicolon, Key::KeyK, Key::KeyL]);
+        let o = s.space();
+        assert_eq!(run(&o).unwrap().insert, "Klavko ");
+        assert!(o.consume);
+    }
+
+    #[test]
+    fn selection_engine_follows_the_current_layout() {
+        let mut s = Sim::new();
+        s.layout = "uk".into();
+        s.press(KeyClass::Char(Key::KeyA));
+        let e = s.c.selection_engine();
+        assert_eq!(e.current_layout(), "uk");
     }
 
     #[test]

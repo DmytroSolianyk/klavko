@@ -1,9 +1,11 @@
 //! Keyboard layouts installed in Windows, read into core [`Layout`] tables.
 
+use std::collections::HashSet;
+
 use klavko_core::{Key, Lang, Layout};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayoutList, LoadKeyboardLayoutW, MapVirtualKeyExW, ToUnicodeEx,
-    UnloadKeyboardLayout, HKL, KLF_NOTELLSHELL, MAPVK_VSC_TO_VK_EX, VK_SHIFT,
+    UnloadKeyboardLayout, HKL, KLF_NOTELLSHELL, MAPVK_VSC_TO_VK_EX, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 
 use super::wide;
@@ -42,10 +44,26 @@ pub fn lang(hkl: HKL) -> Option<Lang> {
 
 /// The character a key produces, if it produces exactly one (not a dead key).
 fn char_for(hkl: HKL, key: Key, shift: bool) -> Option<char> {
+    char_with(hkl, key, if shift { &[VK_SHIFT] } else { &[] })
+}
+
+/// Keys that type a character with AltGr (Ctrl+Alt) in this layout.
+pub fn altgr_keys(hkl: HKL) -> HashSet<Key> {
+    Key::ALL
+        .iter()
+        .copied()
+        .filter(|&k| {
+            char_with(hkl, k, &[VK_CONTROL, VK_MENU]).is_some()
+                || char_with(hkl, k, &[VK_CONTROL, VK_MENU, VK_SHIFT]).is_some()
+        })
+        .collect()
+}
+
+fn char_with(hkl: HKL, key: Key, held: &[u16]) -> Option<char> {
     let scan = scan_for_key(key);
     let mut state = [0u8; 256];
-    if shift {
-        state[VK_SHIFT as usize] = 0x80;
+    for &vk in held {
+        state[vk as usize] = 0x80;
     }
     let mut buf = [0u16; 8];
     // SAFETY: the state and output buffers are valid for the given sizes.

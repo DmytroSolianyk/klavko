@@ -1,9 +1,11 @@
 //! Everything that calls Windows. Built only on Windows.
 
 pub mod app;
+pub mod clipboard;
 pub mod e2e;
 pub mod focus;
 pub mod layouts;
+pub mod selection;
 pub mod self_test;
 pub mod send;
 pub mod tray;
@@ -19,5 +21,18 @@ pub fn attach_console() {
     // SAFETY: fails harmlessly when there is no parent console.
     unsafe {
         AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns on step tracing (only `--e2e` does). Traces name steps, never text.
+pub fn enable_trace() {
+    TRACE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn trace(step: &str) {
+    if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
+        println!("  · {step}");
     }
 }

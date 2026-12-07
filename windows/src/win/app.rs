@@ -26,16 +26,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::focus::{self, FieldWatcher};
-use super::{layouts, send, tray, wide};
+use super::{layouts, selection, send, tray, wide};
 use crate::config::Config;
 use crate::controller::{Command, Controller, KeyEvent};
 use crate::output::steps;
+use crate::tools;
 use crate::vk::classify;
 
 /// Tray icon callbacks.
 const WM_TRAY: u32 = WM_APP + 1;
 /// Commands queued by the hook that can wait (tray update, saving settings).
 const WM_DEFERRED: u32 = WM_APP + 2;
+/// A selection tool finished.
+const WM_TOOL_DONE: u32 = WM_APP + 3;
 
 struct App {
     hwnd: HWND,
@@ -52,6 +55,8 @@ struct App {
     /// Last layout id that made us re-read the layouts, so an unsupported
     /// layout (e.g. German) does not trigger a re-read on every key.
     reloaded_for: String,
+    /// A selection tool is running: keys pass through untouched.
+    busy: bool,
 }
 
 thread_local! {
@@ -78,10 +83,22 @@ fn read_layouts() -> Vec<Layout> {
         .collect()
 }
 
+/// A controller for the installed layouts, aware of their AltGr characters.
+fn new_controller(config: &Config) -> Option<Controller> {
+    let layouts = read_layouts();
+    if layouts.is_empty() {
+        return None;
+    }
+    let mut c = Controller::new(layouts, config.clone());
+    for hkl in layouts::installed() {
+        c.set_altgr_keys(&layouts::id(hkl), layouts::altgr_keys(hkl));
+    }
+    Some(c)
+}
+
 impl App {
     fn new(hwnd: HWND, config: Config, config_path: Option<PathBuf>, with_tray: bool) -> Self {
-        let layouts = read_layouts();
-        let controller = (!layouts.is_empty()).then(|| Controller::new(layouts, config.clone()));
+        let controller = new_controller(&config);
         let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
         let mut app = Self {
             hwnd,
@@ -95,6 +112,7 @@ impl App {
             deferred: Vec::new(),
             taskbar_created,
             reloaded_for: String::new(),
+            busy: false,
         };
         app.refresh_tray(true);
         app.foreground_changed();
@@ -148,13 +166,8 @@ impl App {
         if !known && !layout.is_empty() && layout != self.reloaded_for {
             self.reloaded_for = layout.clone();
             // A layout was added or removed since start.
-            let layouts = read_layouts();
-            match &mut self.controller {
-                Some(c) if !layouts.is_empty() => c.set_layouts(layouts),
-                None if !layouts.is_empty() => {
-                    self.controller = Some(Controller::new(layouts, self.config.clone()))
-                }
-                _ => {}
+            if let Some(fresh) = new_controller(&self.config) {
+                self.controller = Some(fresh);
             }
         }
         let Some(controller) = &mut self.controller else {
@@ -167,7 +180,7 @@ impl App {
             // SAFETY: plain query of the toggle state.
             caps_lock: unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
             layout,
-            enabled: !self.paused && !self.excluded,
+            enabled: !self.paused && !self.excluded && !self.busy,
             field: self.field.field(),
         };
         let outcome = controller.key(&ev);
@@ -202,7 +215,17 @@ impl App {
                     }
                 }
                 Command::LayoutChanged(_) => self.refresh_tray(false),
-                // Selection tools and the clipboard menu come in stage 9.3–9.4.
+                Command::Hotkey(action) if self.busy => {
+                    super::trace(&format!("hotkey {action:?} ignored: busy"));
+                }
+                Command::Hotkey(action) if tools::uses_selection(action) => {
+                    if let Some(c) = &mut self.controller {
+                        self.busy = true;
+                        c.reset();
+                        selection::run(action, c.selection_engine(), self.hwnd, WM_TOOL_DONE);
+                    }
+                }
+                // The clipboard menu comes in stage 9.4.
                 Command::Hotkey(_) => {}
             }
         }
@@ -321,6 +344,16 @@ unsafe extern "system" fn window_proc(
                     with_app(|app| app.menu_command(cmd));
                 }
             }
+            0
+        }
+        WM_TOOL_DONE => {
+            with_app(|app| {
+                app.busy = false;
+                if let Some(c) = &mut app.controller {
+                    c.reset();
+                }
+                app.refresh_tray(false);
+            });
             0
         }
         WM_DEFERRED => {

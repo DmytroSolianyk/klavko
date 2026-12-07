@@ -79,6 +79,17 @@ pub fn run(steps: &[Step]) {
     send(&batch);
 }
 
+/// Presses Ctrl + the key with this virtual-key code (`0x43` = C).
+pub fn shortcut_ctrl(vk: u16) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL;
+    send(&[
+        key(VK_CONTROL, 0, 0),
+        key(vk, 0, 0),
+        key(vk, 0, KEYEVENTF_KEYUP),
+        key(VK_CONTROL, 0, KEYEVENTF_KEYUP),
+    ]);
+}
+
 /// Asks the foreground window to switch to the layout with this id.
 /// (`ActivateKeyboardLayout` would only switch Klavko's own thread.)
 pub fn switch_layout(id: &str) {

@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::layouts::{self, Loaded};
-use super::{app, clipboard, wide};
+use super::{app, autostart, clipboard, wide};
 use crate::config::Config;
 
 unsafe extern "system" fn test_window_proc(
@@ -311,6 +311,7 @@ pub fn run() -> ExitCode {
 
     app::message_loop();
     drop(hooks);
+    let feedback = app::feedback();
     app::stop();
     let Ok(r) = typist.join() else {
         println!("FAIL typing thread");
@@ -360,6 +361,28 @@ pub fn run() -> ExitCode {
         "…and puts it on the clipboard",
         r.menu_clipboard == "keep me",
         &r.menu_clipboard,
+    );
+    expect(
+        "layout indicator shown",
+        feedback.indicator >= 1,
+        &feedback.indicator.to_string(),
+    );
+    expect(
+        "sounds played",
+        feedback.sounds >= 3,
+        &feedback.sounds.to_string(),
+    );
+    // Start with Windows: on and off again, leaving it as it was.
+    let was = autostart::enabled();
+    autostart::set(true);
+    let on = autostart::enabled();
+    autostart::set(false);
+    let off = !autostart::enabled();
+    autostart::set(was);
+    expect(
+        "Start with Windows on and off",
+        on && off,
+        &format!("{on}/{off}"),
     );
     // Keep the layouts loaded until here.
     drop((us, uk));

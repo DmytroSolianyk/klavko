@@ -30,10 +30,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::focus::{self, FieldWatcher};
-use super::{clipboard, layouts, popup, selection, send, tray, wide};
+use super::indicator::Indicator;
+use super::{autostart, clipboard, layouts, popup, selection, send, sound, tray, wide};
 use crate::clips::{self, Choice, History};
 use crate::config::Config;
 use crate::controller::{Command, Controller, KeyEvent};
+use crate::feedback::Sound;
 use crate::output::steps;
 use crate::tools;
 use crate::vk::classify;
@@ -67,6 +69,18 @@ struct App {
     busy: bool,
     /// Clipboard history, in memory only.
     history: History,
+    indicator: Indicator,
+    /// Layout the indicator last showed, so it appears only on a change.
+    shown_layout: String,
+    /// How often the indicator was shown and sounds were played (for `--e2e`).
+    feedback: Feedback,
+}
+
+/// Counts of feedback given, checked by the end-to-end test.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Feedback {
+    pub indicator: usize,
+    pub sounds: usize,
 }
 
 thread_local! {
@@ -124,6 +138,9 @@ impl App {
             reloaded_for: String::new(),
             busy: false,
             history: History::default(),
+            indicator: Indicator::create(),
+            shown_layout: foreground_layout(),
+            feedback: Feedback::default(),
         };
         // SAFETY: our own window; the listener goes away with it.
         unsafe { AddClipboardFormatListener(hwnd) };
@@ -174,6 +191,9 @@ impl App {
             paused: self.paused,
             keep_history: self.config.clipboard_history,
             history: self.history.items().to_vec(),
+            play_sounds: self.config.play_sounds,
+            show_indicator: self.config.show_indicator,
+            autostart: autostart::enabled(),
         }
     }
 
@@ -239,9 +259,8 @@ impl App {
         for command in outcome.commands {
             match command {
                 Command::Run(action) => {
-                    if action.learned_exception.is_some() {
-                        self.deferred.push(Command::Run(action.clone()));
-                    }
+                    // Sound and learned exceptions are handled after the hook returns.
+                    self.deferred.push(Command::Run(action.clone()));
                     now.push(action);
                 }
                 other => self.deferred.push(other),
@@ -258,6 +277,10 @@ impl App {
         for command in std::mem::take(&mut self.deferred) {
             match command {
                 Command::Run(action) => {
+                    if self.config.play_sounds {
+                        sound::play(Sound::for_action(action.kind));
+                        self.feedback.sounds += 1;
+                    }
                     if let Some(word) = action.learned_exception {
                         if !self.config.exceptions.contains(&word) {
                             self.config.exceptions.push(word);
@@ -265,7 +288,18 @@ impl App {
                         }
                     }
                 }
-                Command::LayoutChanged(_) => self.refresh_tray(false),
+                Command::LayoutChanged(id) => {
+                    self.refresh_tray(false);
+                    if id != self.shown_layout {
+                        self.shown_layout = id;
+                        if self.config.show_indicator {
+                            let label = tray::label(self.current_lang());
+                            // SAFETY: plain query.
+                            self.indicator.show(label, unsafe { GetForegroundWindow() });
+                            self.feedback.indicator += 1;
+                        }
+                    }
+                }
                 Command::Hotkey(action) if self.busy => {
                     super::trace(&format!("hotkey {action:?} ignored: busy"));
                 }
@@ -334,6 +368,15 @@ impl App {
                 self.save_config();
             }
             tray::cmd::CLEAR_HISTORY => self.history.clear(),
+            tray::cmd::SOUNDS => {
+                self.config.play_sounds = !self.config.play_sounds;
+                self.save_config();
+            }
+            tray::cmd::INDICATOR => {
+                self.config.show_indicator = !self.config.show_indicator;
+                self.save_config();
+            }
+            tray::cmd::AUTOSTART => autostart::set(!autostart::enabled()),
             tray::cmd::FIX_CLIPBOARD | tray::cmd::TRANSLITERATE_CLIPBOARD => {
                 let choice = if cmd == tray::cmd::FIX_CLIPBOARD {
                     Choice::FixedLayout
@@ -439,6 +482,10 @@ unsafe extern "system" fn window_proc(
         WM_TOOL_DONE => {
             with_app(|app| {
                 app.busy = false;
+                if wparam == 1 && app.config.play_sounds {
+                    sound::play(Sound::Converted);
+                    app.feedback.sounds += 1;
+                }
                 if let Some(c) = &mut app.controller {
                     c.reset();
                 }
@@ -600,6 +647,11 @@ pub fn create_window(title: &str) -> HWND {
 pub fn start(hwnd: HWND, config: Config, config_path: Option<PathBuf>, with_tray: bool) {
     let app = App::new(hwnd, config, config_path, with_tray);
     APP.with(|cell| *cell.borrow_mut() = Some(app));
+}
+
+/// Feedback given so far (for the end-to-end test).
+pub fn feedback() -> Feedback {
+    with_app(|app| app.feedback).unwrap_or_default()
 }
 
 /// Tears down the app state (removes the tray icon).

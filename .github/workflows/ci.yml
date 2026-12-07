@@ -37,6 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - name: Build and smoke-test Klavko.app
-        run: make check
+      - name: Build and smoke-test universal Klavko.app and DMG
+        run: |
+          make check dmg UNIVERSAL=1
+          lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64

@@ -14,12 +14,13 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL};
 
 use super::{clipboard, send, trace, wide};
+use crate::clips::Paste;
 use crate::hotkeys::HotkeyAction;
 use crate::tools::{transform, web_url};
 
 /// Waits until the user lets go of Ctrl, Alt, Shift and Win, so the Ctrl+C we
 /// send is not read as Ctrl+Alt+C.
-fn wait_for_modifiers_up() {
+pub fn wait_for_modifiers_up() {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(1500) {
         // SAFETY: plain state queries.
@@ -118,6 +119,38 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
             None => clipboard::restore(owner, &saved),
         }
         trace("done");
+        // SAFETY: posting to the app window is always allowed.
+        unsafe {
+            PostMessageW(owner, done_message, 0, 0);
+        }
+    });
+}
+
+/// Pastes a clipboard-menu choice into the app in front; posts `done_message`
+/// to `notify` when finished. `notify` (the app window) owns the clipboard.
+pub fn paste(p: Paste, notify: HWND, done_message: u32) {
+    let notify = notify as usize;
+    thread::spawn(move || {
+        let owner = notify as HWND;
+        trace("paste: start");
+        wait_for_modifiers_up();
+        // Let the app in front take the keyboard back from the menu.
+        thread::sleep(Duration::from_millis(100));
+        trace(&format!("focus: {}", super::focus::focused_class()));
+        let saved = p.restore.then(|| clipboard::snapshot(owner));
+        // A history item goes back on the clipboard for good, like a copy;
+        // otherwise the text is only passing through.
+        if clipboard::set_text(owner, &p.text, p.restore) {
+            send::shortcut_ctrl(0x56); // V
+            if let Some(id) = &p.layout {
+                send::switch_layout(id);
+            }
+            if let Some(saved) = &saved {
+                thread::sleep(Duration::from_millis(400));
+                clipboard::restore(owner, saved);
+            }
+        }
+        trace("paste: done");
         // SAFETY: posting to the app window is always allowed.
         unsafe {
             PostMessageW(owner, done_message, 0, 0);

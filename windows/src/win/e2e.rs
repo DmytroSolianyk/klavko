@@ -3,6 +3,7 @@
 //! Opens a window with a text box, starts the app on this thread and types
 //! `ghbdsn ` with real key events from another thread. Expects the text box to
 //! say `привіт ` and the window to switch to Ukrainian; then Backspace undoes it.
+//! Then the selection tools and the clipboard menu (Ctrl+Alt+V) with its history.
 
 use std::process::ExitCode;
 use std::thread;
@@ -120,6 +121,10 @@ struct Results {
     selection_layout: String,
     translit: String,
     kept: String,
+    menu_translit: String,
+    menu_kept: String,
+    menu_history: String,
+    menu_clipboard: String,
 }
 
 pub fn run() -> ExitCode {
@@ -261,6 +266,32 @@ pub fn run() -> ExitCode {
         let selection_layout = foreground_layout();
         let kept = clipboard::text(owner).unwrap_or_default();
 
+        // Clipboard menu. History so far: "keep me" (the tools' own clipboard
+        // changes are not recorded). Copy "Київ": history is "Київ", "keep me".
+        clipboard::set_text(owner, "Київ", false);
+        thread::sleep(Duration::from_millis(500));
+        let menu = |key: u16| {
+            keys(&[
+                (CTRL, true),
+                (ALT, true),
+                (0x2F, true), // V
+                (0x2F, false),
+                (ALT, false),
+                (CTRL, false),
+            ]);
+            thread::sleep(Duration::from_millis(800));
+            press(&[key]);
+            thread::sleep(Duration::from_millis(1500));
+        };
+        set_selected(edit, "");
+        menu(0x14); // T: Paste Transliterated
+        let menu_translit = text(edit);
+        let menu_kept = clipboard::text(owner).unwrap_or_default();
+        set_selected(edit, "");
+        menu(0x03); // 2: the second history item
+        let menu_history = text(edit);
+        let menu_clipboard = clipboard::text(owner).unwrap_or_default();
+
         // SAFETY: posting to a window owned by the test thread.
         unsafe { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0) };
         Results {
@@ -271,6 +302,10 @@ pub fn run() -> ExitCode {
             selection_layout,
             translit,
             kept,
+            menu_translit,
+            menu_kept,
+            menu_history,
+            menu_clipboard,
         }
     });
 
@@ -306,6 +341,26 @@ pub fn run() -> ExitCode {
         &r.translit,
     );
     expect("clipboard restored", r.kept == "keep me", &r.kept);
+    expect(
+        "Ctrl+Alt+V, T pastes transliterated",
+        r.menu_translit == "Kyiv",
+        &r.menu_translit,
+    );
+    expect(
+        "…and keeps the clipboard",
+        r.menu_kept == "Київ",
+        &r.menu_kept,
+    );
+    expect(
+        "Ctrl+Alt+V, 2 pastes from history",
+        r.menu_history == "keep me",
+        &r.menu_history,
+    );
+    expect(
+        "…and puts it on the clipboard",
+        r.menu_clipboard == "keep me",
+        &r.menu_clipboard,
+    );
     // Keep the layouts loaded until here.
     drop((us, uk));
 

@@ -4,6 +4,7 @@
 //! Everything that calls Windows lives in [`win`] and builds only on Windows.
 //! Plan and stages: `docs/windows-plan.md`.
 
+pub mod clips;
 pub mod config;
 pub mod controller;
 pub mod hotkeys;

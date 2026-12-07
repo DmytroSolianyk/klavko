@@ -6,7 +6,8 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{HANDLE, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
@@ -126,10 +127,14 @@ pub fn restore(owner: HWND, saved: &Saved) {
     }
 }
 
-/// Text on the clipboard, if any.
-pub fn text(owner: HWND) -> Option<String> {
-    let _open = Open::new(owner)?;
-    // SAFETY: the clipboard is open.
+fn format(name: &str) -> u32 {
+    // SAFETY: NUL-terminated name that outlives the call.
+    unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) }
+}
+
+/// Reads the text while the clipboard is open.
+fn read_text() -> Option<String> {
+    // SAFETY: only called with the clipboard open.
     let bytes = bytes_of(unsafe { GetClipboardData(CF_UNICODETEXT) })?;
     let units: Vec<u16> = bytes
         .as_chunks::<2>()
@@ -139,6 +144,32 @@ pub fn text(owner: HWND) -> Option<String> {
         .take_while(|&u| u != 0)
         .collect();
     Some(String::from_utf16_lossy(&units))
+}
+
+/// Text on the clipboard, if any.
+pub fn text(owner: HWND) -> Option<String> {
+    let _open = Open::new(owner)?;
+    read_text()
+}
+
+/// Text to keep in the clipboard history: `None` when there is no text or the
+/// app that copied it asked clipboard managers to skip it (password managers,
+/// Klavko's own temporary pastes).
+pub fn text_for_history(owner: HWND) -> Option<String> {
+    // SAFETY: plain queries.
+    let skip = |name: &str| unsafe { IsClipboardFormatAvailable(format(name)) } != 0;
+    if skip("ExcludeClipboardContentFromMonitorProcessing") || skip("Clipboard Viewer Ignore") {
+        return None;
+    }
+    let _open = Open::new(owner)?;
+    let history = format("CanIncludeInClipboardHistory");
+    // SAFETY: the clipboard is open.
+    if let Some(value) = bytes_of(unsafe { GetClipboardData(history) }) {
+        if value.get(..4) == Some(&[0, 0, 0, 0]) {
+            return None;
+        }
+    }
+    read_text()
 }
 
 /// Puts text on the clipboard. `transient` marks it so clipboard managers and
@@ -158,8 +189,7 @@ pub fn set_text(owner: HWND, text: &str, transient: bool) -> bool {
                 ("CanIncludeInClipboardHistory", 0),
                 ("CanUploadToCloudClipboard", 0),
             ] {
-                let format = RegisterClipboardFormatW(wide(name).as_ptr());
-                SetClipboardData(format, global_from(&value.to_le_bytes()));
+                SetClipboardData(format(name), global_from(&value.to_le_bytes()));
             }
         }
         ok

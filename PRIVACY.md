@@ -42,7 +42,9 @@ You can revoke both at any time in *System Settings → Privacy & Security*.
 
 On Windows no permission prompt exists: Klavko uses a low-level keyboard hook (to see key presses),
 `SendInput` (to retype a word) and UI Automation (to recognise password fields). The same rules
-apply as on macOS: keystrokes stay in memory, only for the current word.
+apply as on macOS: keystrokes stay in memory, only for the current word. Clipboard history is
+fed by the system clipboard notification and also skips items that apps exclude from clipboard
+monitoring or from Windows clipboard history.
 
 ## Verifying
 

@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, SetForegroundWindow, TrackPopupMenu, HICON, ICONINFO, MF_CHECKED, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, SM_CXSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, SM_CXSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
 };
 
 use super::wide;
@@ -25,6 +25,21 @@ pub mod cmd {
     pub const PAUSE: usize = 2;
     pub const OPEN_FOLDER: usize = 3;
     pub const QUIT: usize = 4;
+    pub const KEEP_HISTORY: usize = 5;
+    pub const CLEAR_HISTORY: usize = 6;
+    pub const FIX_CLIPBOARD: usize = 7;
+    pub const TRANSLITERATE_CLIPBOARD: usize = 8;
+    /// Copy history item `n` back to the clipboard: `COPY_ITEM + n`.
+    pub const COPY_ITEM: usize = 100;
+}
+
+/// What the menu shows.
+pub struct MenuState {
+    pub title: String,
+    pub auto_convert: bool,
+    pub paused: bool,
+    pub keep_history: bool,
+    pub history: Vec<String>,
 }
 
 /// Short label for a language: `EN`, `UA`, `RU`.
@@ -95,28 +110,69 @@ impl Tray {
 /// Runs a modal loop, so the caller must not hold borrowed app state.
 // `HWND` is an opaque handle that is never dereferenced here.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn menu(hwnd: HWND, title: &str, auto_convert: bool, paused: bool) -> usize {
-    // SAFETY: the menu is created, used and destroyed here; strings outlive the calls.
+pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
+    let check = |on: bool| if on { MF_CHECKED } else { 0 };
+    // SAFETY: the menus are created, used and destroyed here (the submenu with
+    // its parent); `wide` strings live until each call returns.
     unsafe {
+        let clip = CreatePopupMenu();
+        AppendMenuW(
+            clip,
+            MF_STRING | check(state.keep_history),
+            cmd::KEEP_HISTORY,
+            wide("Keep History").as_ptr(),
+        );
+        if !state.history.is_empty() {
+            AppendMenuW(clip, MF_SEPARATOR, 0, std::ptr::null());
+            for (i, text) in state.history.iter().enumerate() {
+                let title = crate::clips::title(text, 60).replace('&', "&&");
+                AppendMenuW(clip, MF_STRING, cmd::COPY_ITEM + i, wide(&title).as_ptr());
+            }
+            AppendMenuW(
+                clip,
+                MF_STRING,
+                cmd::CLEAR_HISTORY,
+                wide("Clear History").as_ptr(),
+            );
+        }
+        AppendMenuW(clip, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(
+            clip,
+            MF_STRING,
+            cmd::FIX_CLIPBOARD,
+            wide("Fix Layout in Clipboard").as_ptr(),
+        );
+        AppendMenuW(
+            clip,
+            MF_STRING,
+            cmd::TRANSLITERATE_CLIPBOARD,
+            wide("Transliterate Clipboard").as_ptr(),
+        );
+
         let menu = CreatePopupMenu();
-        let title = wide(title);
-        let auto = wide("Auto-correction");
-        let pause = wide("Pause");
-        let folder = wide("Open Settings Folder");
-        let quit = wide("Quit Klavko");
-        let check = |on: bool| if on { MF_CHECKED } else { 0 };
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.as_ptr());
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&state.title).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(
             menu,
-            MF_STRING | check(auto_convert),
+            MF_STRING | check(state.auto_convert),
             cmd::AUTO_CONVERT,
-            auto.as_ptr(),
+            wide("Auto-correction").as_ptr(),
         );
-        AppendMenuW(menu, MF_STRING | check(paused), cmd::PAUSE, pause.as_ptr());
+        AppendMenuW(
+            menu,
+            MF_STRING | check(state.paused),
+            cmd::PAUSE,
+            wide("Pause").as_ptr(),
+        );
+        AppendMenuW(menu, MF_POPUP, clip as usize, wide("Clipboard").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(menu, MF_STRING, cmd::OPEN_FOLDER, folder.as_ptr());
-        AppendMenuW(menu, MF_STRING, cmd::QUIT, quit.as_ptr());
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            cmd::OPEN_FOLDER,
+            wide("Open Settings Folder").as_ptr(),
+        );
+        AppendMenuW(menu, MF_STRING, cmd::QUIT, wide("Quit Klavko").as_ptr());
         let mut pt = std::mem::zeroed();
         GetCursorPos(&mut pt);
         // Required so the menu closes when the user clicks elsewhere.

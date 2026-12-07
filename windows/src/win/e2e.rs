@@ -17,8 +17,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
     PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
-    SetWindowTextW, ShowWindow, HWND_MESSAGE, SW_SHOW, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER,
-    WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::layouts::{self, Loaded};
@@ -234,23 +234,8 @@ pub fn run() -> ExitCode {
         let undone = text(edit);
 
         // Selection tools. The user's clipboard must survive them.
-        // SAFETY: a message-only window to own the clipboard, destroyed below.
-        let owner = unsafe {
-            CreateWindowExW(
-                0,
-                wide("STATIC").as_ptr(),
-                std::ptr::null(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                HWND_MESSAGE,
-                std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            )
-        };
+        // The test window owns the clipboard: its thread runs the message loop.
+        let owner = window.hwnd();
         clipboard::set_text(owner, "keep me", false);
         thread::sleep(Duration::from_millis(500));
         const CTRL: u16 = 0x1D;
@@ -276,11 +261,8 @@ pub fn run() -> ExitCode {
         let selection_layout = foreground_layout();
         let kept = clipboard::text(owner).unwrap_or_default();
 
-        // SAFETY: our own window; posting to a window owned by the test thread.
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(owner);
-            PostMessageW(window.hwnd(), WM_CLOSE, 0, 0);
-        }
+        // SAFETY: posting to a window owned by the test thread.
+        unsafe { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0) };
         Results {
             converted,
             layout,

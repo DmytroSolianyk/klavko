@@ -7,14 +7,11 @@ use std::time::{Duration, Instant};
 
 use klavko_core::Engine;
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, PostMessageW, HWND_MESSAGE, SW_SHOWNORMAL,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL};
 
 use super::{clipboard, send, trace, wide};
 use crate::hotkeys::HotkeyAction;
@@ -78,24 +75,9 @@ fn open_url(url: &str) {
 pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32) {
     let notify = notify as usize;
     thread::spawn(move || {
-        // A window of this thread owns the clipboard while we use it.
-        // SAFETY: a message-only STATIC window, destroyed below.
-        let owner = unsafe {
-            CreateWindowExW(
-                0,
-                wide("STATIC").as_ptr(),
-                std::ptr::null(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                HWND_MESSAGE,
-                std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            )
-        };
+        // The app window owns the clipboard while we use it: its thread runs a
+        // message loop, so apps that message the owner (e.g. on copy) never wait.
+        let owner = notify as HWND;
         trace(&format!("tool {action:?}: start"));
         wait_for_modifiers_up();
         trace(&format!("focus: {}", super::focus::focused_class()));
@@ -136,10 +118,9 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
             None => clipboard::restore(owner, &saved),
         }
         trace("done");
-        // SAFETY: our own window; posting to the app window is always allowed.
+        // SAFETY: posting to the app window is always allowed.
         unsafe {
-            DestroyWindow(owner);
-            PostMessageW(notify as HWND, done_message, 0, 0);
+            PostMessageW(owner, done_message, 0, 0);
         }
     });
 }

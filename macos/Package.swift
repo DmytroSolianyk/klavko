@@ -12,7 +12,9 @@ let package = Package(
             dependencies: ["klavko_ffiFFI"],
             path: "Sources/Klavko",
             linkerSettings: [
-                .unsafeFlags(["-L../build/lib", "-lklavko_ffi"]),
+                // Explicit dead_strip: Xcode's multi-arch build may not pass it,
+                // and then the whole Rust library ends up in the binary.
+                .unsafeFlags(["-L../build/lib", "-lklavko_ffi", "-Xlinker", "-dead_strip"]),
             ]
         ),
     ]

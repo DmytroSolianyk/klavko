@@ -41,6 +41,8 @@ jobs:
         run: |
           make check dmg UNIVERSAL=1
           lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64
+          ls -l build/Klavko.app/Contents/MacOS/Klavko build/*.dmg
+          size -m -arch arm64 build/Klavko.app/Contents/MacOS/Klavko | grep -E "^Segment|total"
           mv "build/Klavko-${{ steps.v.outputs.version }}-macos.dmg" .
           ditto -c -k --keepParent build/Klavko.app "Klavko-${{ steps.v.outputs.version }}-macos.zip"
       - name: Tag and publish release

@@ -56,11 +56,12 @@ The app makes no network connections at all. Details: [PRIVACY.md](PRIVACY.md).
 
 ## Install
 
-Download `Klavko-X.Y.Z-macos.zip` from [Releases](https://github.com/DmytroSolianyk/klavko/releases),
-unzip it and move `Klavko.app` to `/Applications`.
+Download `Klavko-X.Y.Z-macos.dmg` from [Releases](https://github.com/DmytroSolianyk/klavko/releases),
+open it and drag `Klavko.app` onto the `Applications` folder. (A `.zip` with the same app is there too.)
 
-Builds are not notarized yet, so on first launch macOS will block the app. To open it,
-right-click `Klavko.app` → **Open**, or go to *System Settings → Privacy & Security → Open Anyway*.
+Builds are not notarized, so on first launch macOS will block the app. Click **Done**, then go to
+*System Settings → Privacy & Security*, scroll down and click **Open Anyway** next to Klavko.
+(On macOS 14 right-clicking `Klavko.app` → **Open** also works.)
 
 Klavko then asks for two permissions in *System Settings → Privacy & Security*:
 
@@ -77,9 +78,14 @@ Requirements: macOS 14 Sonoma or newer, Apple Silicon or Intel.
 # Rust (https://rustup.rs) and Xcode Command Line Tools are required
 scripts/create-dev-cert.sh   # once: local signing identity, so macOS keeps permissions across rebuilds
 make run      # build build/Klavko.app and launch it
+make install  # build and copy it to /Applications, then launch it
+make dmg      # build build/Klavko-X.Y.Z-macos.dmg
 make test     # Rust tests
 make lint     # rustfmt + clippy
 ```
+
+Add `UNIVERSAL=1` to build for both Apple Silicon and Intel (needs
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`). `make icon` redraws the app icon.
 
 Architecture: a platform-independent Rust core (`core/`) with UniFFI bindings (`ffi/`)
 and a thin native Swift shell (`macos/`). See [PLAN.md](PLAN.md).
@@ -128,9 +134,10 @@ Klavko — безкоштовний перемикач розкладки кла
 **Приватність.** Klavko бачить натискання клавіш, тому вся обробка відбувається тільки на твоєму Mac.
 Застосунок нічого не надсилає в мережу і не записує набраний текст на диск ([PRIVACY.md](PRIVACY.md)).
 
-**Встановлення.** Завантаж архів з [Releases](https://github.com/DmytroSolianyk/klavko/releases), розпакуй
-і перенеси `Klavko.app` у «Програми». Збірки поки не нотаризовані, тому під час першого запуску відкривай застосунок
-через правий клік → «Відкрити». Потім дозволь Klavko доступ у *Системні параметри → Приватність і безпека*:
+**Встановлення.** Завантаж `Klavko-X.Y.Z-macos.dmg` з [Releases](https://github.com/DmytroSolianyk/klavko/releases),
+відкрий його й перетягни `Klavko.app` на теку «Програми». Збірки не нотаризовані, тому під час першого запуску
+macOS заблокує застосунок: натисни «Готово», відкрий *Системні параметри → Приватність і безпека* і внизу
+натисни «Усе одно відкрити». Потім дозволь Klavko доступ у *Системні параметри → Приватність і безпека*:
 «Моніторинг вводу» потрібен, щоб бачити натискання клавіш, а «Універсальний доступ» — щоб передрукувати слово
 й перемкнути розкладку.
 

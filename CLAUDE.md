@@ -7,7 +7,8 @@
 - `make test` — тести Rust; `make lint` — rustfmt + clippy (`-D warnings`)
 - `make check` — зібрати `build/Klavko.app`, запустити `--version` і `--self-test` (двигун через Swift-біндинги)
 - `build/Klavko.app/Contents/MacOS/Klavko --diagnose` — показати розкладки системи і прогнати фіксовані приклади через двигун
-- `make run` — зібрати й запустити застосунок
+- `make run` — зібрати й запустити застосунок; `make install` — поставити в `/Applications`
+- `make dmg` — зібрати `build/Klavko-X.Y.Z-macos.dmg`; `UNIVERSAL=1` — для Apple Silicon і Intel; `make icon` — перемалювати іконку
 - `scripts/create-dev-cert.sh` — одноразово створити локальний сертифікат «Klavko Dev». Makefile підписує ним збірку, тож дозволи macOS переживають перезбірки (у CI збірка підписується ad-hoc)
 
 ## Git workflow — обов'язково

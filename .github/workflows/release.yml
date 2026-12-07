@@ -1,6 +1,7 @@
 # Runs on every push to main (i.e. a merged release/* or hotfix/* PR).
 # If the version in Cargo.toml has no tag yet: builds Klavko.app, creates the
-# tag vX.Y.Z on this commit and publishes a GitHub Release with the zip.
+# tag vX.Y.Z on this commit and publishes a GitHub Release with a DMG and a zip
+# (universal: Apple Silicon + Intel, ad-hoc signed, not notarized).
 name: Release
 
 on:
@@ -33,10 +34,14 @@ jobs:
           fi
       - uses: dtolnay/rust-toolchain@stable
         if: steps.v.outputs.skip != 'true'
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - name: Build Klavko.app
         if: steps.v.outputs.skip != 'true'
         run: |
-          make check
+          make check dmg UNIVERSAL=1
+          lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64
+          mv "build/Klavko-${{ steps.v.outputs.version }}-macos.dmg" .
           ditto -c -k --keepParent build/Klavko.app "Klavko-${{ steps.v.outputs.version }}-macos.zip"
       - name: Tag and publish release
         if: steps.v.outputs.skip != 'true'
@@ -46,5 +51,5 @@ jobs:
           V=${{ steps.v.outputs.version }}
           PRERELEASE=""
           [[ "$V" == 0.* || "$V" == *-* ]] && PRERELEASE="--prerelease"
-          gh release create "v$V" "Klavko-$V-macos.zip" \
+          gh release create "v$V" "Klavko-$V-macos.dmg" "Klavko-$V-macos.zip" \
             --target "$GITHUB_SHA" --title "Klavko $V" --generate-notes $PRERELEASE

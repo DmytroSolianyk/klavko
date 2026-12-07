@@ -2,7 +2,19 @@
 SHELL      := /bin/bash
 CARGO      ?= $(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
 CONFIG     ?= release
-LIB        := target/release/libklavko_ffi.a
+# UNIVERSAL=1 builds for Apple Silicon and Intel (needs both Rust targets);
+# by default only the host architecture is built.
+UNIVERSAL  ?= 0
+RUST_TARGETS := aarch64-apple-darwin x86_64-apple-darwin
+LIB        := build/lib/libklavko_ffi.a
+# uniffi-bindgen reads a single-architecture library.
+BINDGEN_LIB := target/release/libklavko_ffi.a
+ifeq ($(UNIVERSAL),1)
+SWIFT_ARCH := --arch arm64 --arch x86_64
+BINDGEN_LIB := target/aarch64-apple-darwin/release/libklavko_ffi.a
+endif
+VERSION    := $(shell scripts/version.sh)
+DMG        := build/Klavko-$(VERSION)-macos.dmg
 FFI_DIR    := macos/Sources/klavko_ffiFFI
 GEN_SWIFT  := macos/Sources/Klavko/Generated
 APP        := build/Klavko.app
@@ -10,35 +22,65 @@ APP        := build/Klavko.app
 # across rebuilds; falls back to ad-hoc signing (CI, fresh machines).
 SIGN_ID    ?= $(shell security find-certificate -c "Klavko Dev" >/dev/null 2>&1 && echo "Klavko Dev" || echo -)
 
-.PHONY: all lib bindings swift app run test lint clean check models eval
+.PHONY: all lib bindings swift app run install dmg test lint clean check models eval icon
 
 all: app
 
 lib:
+	mkdir -p build/lib
+ifeq ($(UNIVERSAL),1)
+	for t in $(RUST_TARGETS); do $(CARGO) build -p klavko-ffi --release --target $$t || exit 1; done
+	lipo -create $(foreach t,$(RUST_TARGETS),target/$(t)/release/libklavko_ffi.a) -output $(LIB)
+else
 	$(CARGO) build -p klavko-ffi --release
+	cp target/release/libklavko_ffi.a $(LIB)
+endif
 
 bindings: lib
 	$(CARGO) run -q -p klavko-ffi --bin uniffi-bindgen -- generate \
-		--library $(LIB) --language swift --out-dir build/bindings
+		--library $(BINDGEN_LIB) --language swift --out-dir build/bindings
 	mkdir -p $(FFI_DIR) $(GEN_SWIFT)
 	cp build/bindings/klavko_ffiFFI.h $(FFI_DIR)/
 	cp build/bindings/klavko_ffiFFI.modulemap $(FFI_DIR)/module.modulemap
 	cp build/bindings/klavko_ffi.swift $(GEN_SWIFT)/
 
 swift: bindings
-	cd macos && swift build -c $(CONFIG)
+	cd macos && swift build -c $(CONFIG) $(SWIFT_ARCH)
 
 app: swift
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp macos/.build/$(CONFIG)/Klavko $(APP)/Contents/MacOS/
+	cp "$$(cd macos && swift build -c $(CONFIG) $(SWIFT_ARCH) --show-bin-path)/Klavko" $(APP)/Contents/MacOS/
 	cp macos/Resources/Info.plist $(APP)/Contents/
+	cp macos/Resources/AppIcon.icns $(APP)/Contents/Resources/
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@echo "Built $(APP)"
 
 run: app
 	-pkill -x Klavko
 	open $(APP)
+
+# Copy the app to /Applications (launch at login then survives rebuilds).
+install: app
+	-pkill -x Klavko
+	rm -rf /Applications/Klavko.app
+	ditto $(APP) /Applications/Klavko.app
+	open /Applications/Klavko.app
+
+# Disk image with Klavko.app and an Applications shortcut to drag it onto.
+dmg: app
+	rm -rf build/dmg $(DMG)
+	mkdir -p build/dmg
+	ditto $(APP) build/dmg/Klavko.app
+	ln -s /Applications build/dmg/Applications
+	hdiutil create -volname "Klavko $(VERSION)" -srcfolder build/dmg -fs HFS+ \
+		-format UDZO -imagekey zlib-level=9 -ov $(DMG)
+	rm -rf build/dmg
+	@echo "Built $(DMG)"
+
+# Redraw macos/Resources/AppIcon.icns.
+icon:
+	swift scripts/make-icon.swift
 
 test:
 	$(CARGO) test --workspace

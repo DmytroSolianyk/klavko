@@ -1,0 +1,483 @@
+//! The running app: keyboard and mouse hooks, focus tracking, the tray icon and
+//! the message loop. Everything runs on one thread; hook callbacks arrive as
+//! messages on it, so the state lives in a thread-local.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use klavko_core::Layout;
+use windows_sys::Win32::Foundation::{
+    GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, VK_CAPITAL};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT,
+    LLKHF_EXTENDED, MSG, SW_SHOWNORMAL, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
+};
+
+use super::focus::{self, FieldWatcher};
+use super::{layouts, send, tray, wide};
+use crate::config::Config;
+use crate::controller::{Command, Controller, KeyEvent};
+use crate::output::steps;
+use crate::vk::classify;
+
+/// Tray icon callbacks.
+const WM_TRAY: u32 = WM_APP + 1;
+/// Commands queued by the hook that can wait (tray update, saving settings).
+const WM_DEFERRED: u32 = WM_APP + 2;
+
+struct App {
+    hwnd: HWND,
+    controller: Option<Controller>,
+    config: Config,
+    config_path: Option<PathBuf>,
+    paused: bool,
+    /// The foreground app is in the excluded list.
+    excluded: bool,
+    field: FieldWatcher,
+    tray: Option<tray::Tray>,
+    deferred: Vec<Command>,
+    taskbar_created: u32,
+    /// Last layout id that made us re-read the layouts, so an unsupported
+    /// layout (e.g. German) does not trigger a re-read on every key.
+    reloaded_for: String,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// Layout id of the foreground window.
+fn foreground_layout() -> String {
+    // SAFETY: plain queries; a missing window yields thread 0 (our own layout).
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        layouts::id(GetKeyboardLayout(thread))
+    }
+}
+
+fn read_layouts() -> Vec<Layout> {
+    layouts::installed()
+        .into_iter()
+        .filter_map(layouts::read)
+        .collect()
+}
+
+impl App {
+    fn new(hwnd: HWND, config: Config, config_path: Option<PathBuf>, with_tray: bool) -> Self {
+        let layouts = read_layouts();
+        let controller = (!layouts.is_empty()).then(|| Controller::new(layouts, config.clone()));
+        let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+        let mut app = Self {
+            hwnd,
+            controller,
+            config,
+            config_path,
+            paused: false,
+            excluded: false,
+            field: FieldWatcher::start(),
+            tray: with_tray.then(|| tray::Tray::new(hwnd, WM_TRAY)),
+            deferred: Vec::new(),
+            taskbar_created,
+            reloaded_for: String::new(),
+        };
+        app.refresh_tray(true);
+        app.foreground_changed();
+        app
+    }
+
+    fn current_lang(&self) -> Option<klavko_core::Lang> {
+        let id = foreground_layout();
+        layouts::installed()
+            .into_iter()
+            .find(|h| layouts::id(*h) == id)
+            .and_then(layouts::lang)
+    }
+
+    fn refresh_tray(&mut self, add: bool) {
+        let label = tray::label(self.current_lang());
+        let paused = self.paused;
+        if let Some(t) = &mut self.tray {
+            t.show(label, paused, add);
+        }
+    }
+
+    fn foreground_changed(&mut self) {
+        let exe = focus::foreground_exe().unwrap_or_default();
+        self.excluded = self
+            .config
+            .excluded_apps
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&exe));
+        self.field.focus_changed();
+        if let Some(c) = &mut self.controller {
+            c.reset();
+        }
+        self.refresh_tray(false);
+    }
+
+    fn save_config(&self) {
+        if let Some(path) = &self.config_path {
+            let _ = self.config.save(path);
+        }
+    }
+
+    /// A key event from the hook. Returns the actions to send right away and
+    /// whether to swallow the key.
+    fn key(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> (bool, Vec<klavko_core::Action>) {
+        let layout = foreground_layout();
+        let known = self
+            .controller
+            .as_ref()
+            .is_some_and(|c| c.has_layout(&layout));
+        if !known && !layout.is_empty() && layout != self.reloaded_for {
+            self.reloaded_for = layout.clone();
+            // A layout was added or removed since start.
+            let layouts = read_layouts();
+            match &mut self.controller {
+                Some(c) if !layouts.is_empty() => c.set_layouts(layouts),
+                None if !layouts.is_empty() => {
+                    self.controller = Some(Controller::new(layouts, self.config.clone()))
+                }
+                _ => {}
+            }
+        }
+        let Some(controller) = &mut self.controller else {
+            return (false, Vec::new());
+        };
+        let ev = KeyEvent {
+            class: classify(k.vkCode, k.scanCode, k.flags & LLKHF_EXTENDED != 0),
+            down,
+            time_ms: k.time as u64,
+            // SAFETY: plain query of the toggle state.
+            caps_lock: unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
+            layout,
+            enabled: !self.paused && !self.excluded,
+            field: self.field.field(),
+        };
+        let outcome = controller.key(&ev);
+        let mut now = Vec::new();
+        for command in outcome.commands {
+            match command {
+                Command::Run(action) => {
+                    if action.learned_exception.is_some() {
+                        self.deferred.push(Command::Run(action.clone()));
+                    }
+                    now.push(action);
+                }
+                other => self.deferred.push(other),
+            }
+        }
+        if !self.deferred.is_empty() {
+            // SAFETY: posting to our own window.
+            unsafe { PostMessageW(self.hwnd, WM_DEFERRED, 0, 0) };
+        }
+        (outcome.consume, now)
+    }
+
+    fn run_deferred(&mut self) {
+        for command in std::mem::take(&mut self.deferred) {
+            match command {
+                Command::Run(action) => {
+                    if let Some(word) = action.learned_exception {
+                        if !self.config.exceptions.contains(&word) {
+                            self.config.exceptions.push(word);
+                            self.save_config();
+                        }
+                    }
+                }
+                Command::LayoutChanged(_) => self.refresh_tray(false),
+                // Selection tools and the clipboard menu come in stage 9.3–9.4.
+                Command::Hotkey(_) => {}
+            }
+        }
+    }
+
+    fn menu_command(&mut self, cmd: usize) {
+        match cmd {
+            tray::cmd::AUTO_CONVERT => {
+                self.config.auto_convert = !self.config.auto_convert;
+                if let Some(c) = &mut self.controller {
+                    c.set_config(self.config.clone());
+                }
+                self.save_config();
+            }
+            tray::cmd::PAUSE => {
+                self.paused = !self.paused;
+                self.refresh_tray(false);
+            }
+            tray::cmd::OPEN_FOLDER => {
+                if let Some(dir) = self.config_path.as_ref().and_then(|p| p.parent()) {
+                    let _ = std::fs::create_dir_all(dir);
+                    let dir = wide(&dir.to_string_lossy());
+                    // SAFETY: NUL-terminated strings that outlive the call.
+                    unsafe {
+                        ShellExecuteW(
+                            std::ptr::null_mut(),
+                            wide("open").as_ptr(),
+                            dir.as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
+            }
+            tray::cmd::QUIT => unsafe {
+                DestroyWindow(self.hwnd);
+            },
+            _ => {}
+        }
+    }
+}
+
+unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let k = &*(lparam as *const KBDLLHOOKSTRUCT);
+        if k.dwExtraInfo != send::MAGIC {
+            let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            if let Some((consume, actions)) = with_app(|app| app.key(k, down)) {
+                // Sent right here, so the retyped text comes before any later key.
+                for action in &actions {
+                    send::run(&steps(action));
+                }
+                if consume {
+                    return 1;
+                }
+            }
+        }
+    }
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0
+        && matches!(
+            wparam as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+        )
+    {
+        // A click may move the text cursor: forget the word.
+        with_app(|app| {
+            if let Some(c) = &mut app.controller {
+                c.reset();
+            }
+        });
+    }
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    _hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    with_app(|app| match event {
+        EVENT_SYSTEM_FOREGROUND => app.foreground_changed(),
+        _ => {
+            app.field.focus_changed();
+            if let Some(c) = &mut app.controller {
+                c.reset();
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_TRAY => {
+            let event = (lparam & 0xFFFF) as u32;
+            if matches!(event, WM_LBUTTONUP | WM_RBUTTONUP) {
+                let state = with_app(|app| {
+                    let title = format!("Klavko — {}", tray::label(app.current_lang()));
+                    (title, app.config.auto_convert, app.paused)
+                });
+                if let Some((title, auto, paused)) = state {
+                    let cmd = tray::menu(hwnd, &title, auto, paused);
+                    with_app(|app| app.menu_command(cmd));
+                }
+            }
+            0
+        }
+        WM_DEFERRED => {
+            with_app(App::run_deferred);
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => {
+            let taskbar = with_app(|app| app.taskbar_created).unwrap_or(0);
+            if taskbar != 0 && msg == taskbar {
+                // Explorer restarted: add the icon again.
+                with_app(|app| app.refresh_tray(true));
+                return 0;
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+}
+
+/// Hooks installed for the lifetime of the app.
+pub struct Hooks {
+    keyboard: HHOOK,
+    mouse: HHOOK,
+    events: [HWINEVENTHOOK; 2],
+}
+
+impl Hooks {
+    pub fn install() -> Option<Self> {
+        // SAFETY: the callbacks are `extern "system"` functions that live for the whole program.
+        unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), module, 0);
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), module, 0);
+            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+            let events = [
+                SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    std::ptr::null_mut(),
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    flags,
+                ),
+                SetWinEventHook(
+                    EVENT_OBJECT_FOCUS,
+                    EVENT_OBJECT_FOCUS,
+                    std::ptr::null_mut(),
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    flags,
+                ),
+            ];
+            (!keyboard.is_null()).then_some(Self {
+                keyboard,
+                mouse,
+                events,
+            })
+        }
+    }
+}
+
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        // SAFETY: unhooking what `install` hooked.
+        unsafe {
+            UnhookWindowsHookEx(self.keyboard);
+            if !self.mouse.is_null() {
+                UnhookWindowsHookEx(self.mouse);
+            }
+            for e in self.events {
+                if !e.is_null() {
+                    UnhookWinEvent(e);
+                }
+            }
+        }
+    }
+}
+
+/// Creates the hidden window that receives tray and deferred messages.
+pub fn create_window(title: &str) -> HWND {
+    // SAFETY: the class name and title outlive the calls; the window procedure is static.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        let class = wide("KlavkoWindow");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            hInstance: module,
+            lpszClassName: class.as_ptr(),
+            ..std::mem::zeroed()
+        };
+        RegisterClassW(&wc);
+        let title = wide(title);
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            module,
+            std::ptr::null(),
+        )
+    }
+}
+
+/// Sets up the app state on this thread (used by `run` and the end-to-end test).
+pub fn start(hwnd: HWND, config: Config, config_path: Option<PathBuf>, with_tray: bool) {
+    let app = App::new(hwnd, config, config_path, with_tray);
+    APP.with(|cell| *cell.borrow_mut() = Some(app));
+}
+
+/// Tears down the app state (removes the tray icon).
+pub fn stop() {
+    APP.with(|cell| cell.borrow_mut().take());
+}
+
+/// Runs messages until the window is destroyed or `WM_QUIT` arrives.
+pub fn message_loop() {
+    // SAFETY: standard message loop with a zeroed MSG.
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+/// `klavko.exe` with no arguments: the app.
+pub fn run() -> ExitCode {
+    // SAFETY: a named mutex owned for the life of the process.
+    let already_running = unsafe {
+        CreateMutexW(std::ptr::null(), 0, wide("Local\\Klavko").as_ptr());
+        GetLastError() == ERROR_ALREADY_EXISTS
+    };
+    if already_running {
+        return ExitCode::SUCCESS;
+    }
+    let path = Config::default_path();
+    let config = path.as_deref().map(Config::load).unwrap_or_default();
+    let hwnd = create_window("Klavko");
+    start(hwnd, config, path, true);
+    let Some(hooks) = Hooks::install() else {
+        stop();
+        return ExitCode::FAILURE;
+    };
+    message_loop();
+    drop(hooks);
+    stop();
+    ExitCode::SUCCESS
+}

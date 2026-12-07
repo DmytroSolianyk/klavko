@@ -74,3 +74,15 @@ jobs:
           target/release/klavko.exe --version
           target/release/klavko.exe --self-test
           target/release/klavko.exe --diagnose
+      - name: End-to-end (types ghbdsn into a real text box)
+        run: target/release/klavko.exe --e2e
+      - name: Collect experimental builds
+        run: |
+          mkdir -p dist
+          cp target/release/klavko.exe dist/klavko-x64.exe
+          cp target/aarch64-pc-windows-msvc/release/klavko.exe dist/klavko-arm64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klavko-windows-experimental
+          path: dist/
+          retention-days: 14

@@ -5,9 +5,11 @@
 //! Plan and stages: `docs/windows-plan.md`.
 
 pub mod config;
+pub mod controller;
 pub mod hotkeys;
 pub mod output;
 pub mod scancodes;
+pub mod vk;
 
 #[cfg(windows)]
 pub mod win;

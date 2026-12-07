@@ -325,7 +325,10 @@ impl App {
     /// A key event from the hook. Returns the actions to send right away and
     /// whether to swallow the key.
     fn key(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> (bool, Vec<klavko_core::Action>) {
-        let recording = settings::lock(&self.shared).recording;
+        let (recording, settings_thread) = {
+            let s = settings::lock(&self.shared);
+            (s.recording, s.window_thread)
+        };
         if let Some(action) = recording {
             return (self.record(action, k, down), Vec::new());
         }
@@ -353,7 +356,10 @@ impl App {
             caps_lock: unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
             layout,
             // Klavko's own windows (settings) are left alone.
-            enabled: !self.paused && !self.excluded && !self.busy && !focus::foreground_is_own(),
+            enabled: !self.paused
+                && !self.excluded
+                && !self.busy
+                && (settings_thread == 0 || focus::foreground_thread() != settings_thread),
             field: self.field.field(),
         };
         let outcome = controller.key(&ev);

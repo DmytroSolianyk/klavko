@@ -13,7 +13,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use eframe::egui;
 use klavko_core::Lang;
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, PostMessageW, MB_ICONWARNING, MB_OK,
+};
+
+use super::wide;
 
 use crate::config::{possible_pairs, Config, SensitivityLevel};
 use crate::hotkeys::HotkeyAction;
@@ -34,6 +38,8 @@ pub struct Shared {
     /// The hotkey the keyboard hook is recording for the window.
     pub recording: Option<HotkeyAction>,
     pub autostart: bool,
+    /// Thread of the settings window (0 until it is first opened).
+    pub window_thread: u32,
     ctx: Option<egui::Context>,
 }
 
@@ -96,6 +102,9 @@ impl Settings {
         let spawned = std::thread::Builder::new()
             .name("settings".into())
             .spawn(move || {
+                // SAFETY: plain query.
+                lock(&shared).window_thread =
+                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
                 while rx.recv().is_ok() {
                     run(&shared, notify, changed);
                     let mut s = lock(&shared);
@@ -130,8 +139,22 @@ fn run(shared: &Handle, notify: usize, changed: u32) {
             Ok(Box::new(Window::new(shared, notify, changed)))
         }),
     );
-    if result.is_err() {
-        super::trace("settings: window failed to open");
+    if let Err(e) = result {
+        super::trace(&format!("settings: window failed to open: {e}"));
+        let text = wide(&format!(
+            "The settings window could not be opened:\n{e}\n\n\
+             Settings are kept in config.json in the folder that \
+             \"Open Settings Folder\" in the tray menu opens."
+        ));
+        // SAFETY: NUL-terminated strings that outlive the call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                wide("Klavko").as_ptr(),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
     }
 }
 

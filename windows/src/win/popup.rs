@@ -1,13 +1,14 @@
 //! Popup menus away from the tray: the clipboard menu under the text cursor.
 
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::{HWND, LRESULT, POINT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindowThreadProcessId, SetForegroundWindow, TrackPopupMenu, GUITHREADINFO, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN,
+    GetMenuItemCount, GetMenuStringW, GetWindowThreadProcessId, SetForegroundWindow,
+    TrackPopupMenu, GUITHREADINFO, HMENU, MF_BYPOSITION, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    MNC_EXECUTE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
 use super::wide;
@@ -71,6 +72,34 @@ fn give_back(window: HWND, control: HWND) {
             AttachThreadInput(me, thread, 0);
         }
     }
+}
+
+/// `WM_MENUCHAR`: a key matched no menu shortcut because the layout is not
+/// Latin (T types «е» in Ukrainian). Match the shortcut by the physical key
+/// instead: letter and digit key codes are the same in every layout.
+// `HMENU` is an opaque handle that is never dereferenced here.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn menu_char(menu: HMENU) -> LRESULT {
+    // SAFETY: menu queries with a buffer whose size is passed in.
+    unsafe {
+        for pos in 0..GetMenuItemCount(menu).max(0) {
+            let mut buf = [0u16; 128];
+            let n = GetMenuStringW(
+                menu,
+                pos as u32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+                MF_BYPOSITION,
+            );
+            let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+            if let Some(m) = crate::clips::mnemonic(&title).filter(char::is_ascii_alphanumeric) {
+                if GetKeyState(m as i32) < 0 {
+                    return ((MNC_EXECUTE as LRESULT) << 16) | pos as LRESULT;
+                }
+            }
+        }
+    }
+    0
 }
 
 /// Brings our window to the front so the menu gets the keyboard. Windows only

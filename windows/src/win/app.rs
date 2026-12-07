@@ -25,7 +25,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     UnhookWindowsHookEx, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT,
     LLKHF_EXTENDED, MSG, SW_SHOWNORMAL, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MENUCHAR, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WNDCLASSW,
 };
 
 use super::focus::{self, FieldWatcher};
@@ -474,6 +475,7 @@ unsafe extern "system" fn window_proc(
             with_app(|app| app.clipboard_chosen(chosen, current.as_deref()));
             0
         }
+        WM_MENUCHAR => popup::menu_char(lparam as _),
         WM_CLIPBOARDUPDATE => {
             if with_app(|app| app.recording()) == Some(true) {
                 if let Some(text) = clipboard::text_for_history(hwnd) {

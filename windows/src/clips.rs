@@ -50,6 +50,21 @@ pub fn title(text: &str, length: usize) -> String {
     }
 }
 
+/// The `&` shortcut letter or digit of a menu title, uppercased.
+pub fn mnemonic(title: &str) -> Option<char> {
+    let mut chars = title.chars();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            match chars.next() {
+                Some('&') => continue,
+                Some(m) => return Some(m.to_ascii_uppercase()),
+                None => return None,
+            }
+        }
+    }
+    None
+}
+
 /// What the user picked in the clipboard menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
@@ -245,6 +260,10 @@ mod tests {
         assert_eq!(item_title(0, "Tom & Jerry"), "&1 Tom && Jerry");
         assert_eq!(item_title(9, "x"), "&0 x");
         assert_eq!(item_title(10, "x"), "    x");
+        assert_eq!(mnemonic("Paste &Transliterated"), Some('T'));
+        assert_eq!(mnemonic("&1 Tom && Jerry"), Some('1'));
+        assert_eq!(mnemonic("Tom && Jerry"), None);
+        assert_eq!(mnemonic("x&"), None);
     }
 
     #[test]

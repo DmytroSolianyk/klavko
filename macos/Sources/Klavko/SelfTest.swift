@@ -61,6 +61,17 @@ enum SelfTest {
             expect("old config loads with defaults", !old.autoConvert && old.sensitivity == .normal
                 && old.pairs == nil && old.hotkey(for: .clipboard) == HotkeyAction.clipboard.defaultHotkey)
 
+            // `--self-test fixtures/config.json`: the config shared with Windows loads here too.
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--self-test"), i + 1 < args.count {
+                let shared = try JSONDecoder().decode(
+                    StoredSettings.self, from: Data(contentsOf: URL(fileURLWithPath: args[i + 1])))
+                expect("shared config fixture", !shared.autoConvert && shared.learnAfterUndos == 3
+                    && shared.sensitivity == .eager && shared.snippets[";sig"] == "Klavko team"
+                    && shared.pairs == [StoredPair(first: "en", second: "uk")]
+                    && shared.hotkey(for: .transliterate) == .chord([.maskControl, .maskAlternate], 37))
+            }
+
             do {
                 _ = try KlavkoEngine(layouts: [], settings: settings)
                 expect("reject empty layouts", false)

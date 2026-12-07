@@ -22,7 +22,7 @@ APP        := build/Klavko.app
 # across rebuilds; falls back to ad-hoc signing (CI, fresh machines).
 SIGN_ID    ?= $(shell security find-certificate -c "Klavko Dev" >/dev/null 2>&1 && echo "Klavko Dev" || echo -)
 
-.PHONY: all lib bindings swift app run install dmg test lint clean check models eval icon
+.PHONY: lint-windows all lib bindings swift app run install dmg test lint clean check models eval icon
 
 all: app
 
@@ -91,13 +91,17 @@ lint:
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace -- -D warnings
 
+# Check the Windows shell from macOS/Linux (needs `rustup target add x86_64-pc-windows-msvc`).
+lint-windows:
+	$(CARGO) clippy -p klavko-windows --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
 clean:
 	$(CARGO) clean
 	rm -rf build macos/.build $(GEN_SWIFT) $(FFI_DIR)/*.h $(FFI_DIR)/module.modulemap
 
 check: app
 	$(APP)/Contents/MacOS/Klavko --version
-	$(APP)/Contents/MacOS/Klavko --self-test
+	$(APP)/Contents/MacOS/Klavko --self-test fixtures/config.json
 
 FREQ_URL := https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018
 

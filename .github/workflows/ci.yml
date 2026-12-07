@@ -46,3 +46,31 @@ jobs:
           lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64
           ls -l build/Klavko.app/Contents/MacOS/Klavko build/*.dmg
           size -m -arch arm64 build/Klavko.app/Contents/MacOS/Klavko | grep -E "^Segment|total"
+
+  windows:
+    name: windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy -p klavko-windows --all-targets -- -D warnings
+      - name: Test
+        run: cargo test -p klavko-windows
+      - name: Build x64 and ARM64
+        run: |
+          cargo build -p klavko-windows --release
+          cargo build -p klavko-windows --release --target aarch64-pc-windows-msvc
+          ls -l target/release/klavko.exe target/aarch64-pc-windows-msvc/release/klavko.exe
+      - name: Self-test (real Windows layouts via ToUnicodeEx)
+        run: |
+          target/release/klavko.exe --version
+          target/release/klavko.exe --self-test
+          target/release/klavko.exe --diagnose

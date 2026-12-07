@@ -5,6 +5,7 @@
 
 ## Команди
 - `make test` — тести Rust; `make lint` — rustfmt + clippy (`-D warnings`)
+- `make lint-windows` — clippy для Windows-оболонки (`windows/`) прямо на Mac; запускати й тести не вийде, їх ганяє CI-job `windows`
 - `make check` — зібрати `build/Klavko.app`, запустити `--version` і `--self-test` (двигун через Swift-біндинги)
 - `build/Klavko.app/Contents/MacOS/Klavko --diagnose` — показати розкладки системи і прогнати фіксовані приклади через двигун
 - `make run` — зібрати й запустити застосунок; `make install` — поставити в `/Applications`

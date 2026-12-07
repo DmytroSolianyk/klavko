@@ -1,0 +1,21 @@
+{
+  "autoConvert": false,
+  "clipboardHistory": true,
+  "exceptions": ["klavko"],
+  "excludedApps": ["com.example.editor", "game.exe"],
+  "fixInvertedCaps": true,
+  "fixTwoInitialCaps": false,
+  "hotkeys": {
+    "transliterate": { "kind": "chord", "modifiers": 786432, "keyCode": 37 }
+  },
+  "learnAfterUndos": 3,
+  "pairs": [{ "first": "en", "second": "uk" }],
+  "playSounds": false,
+  "sensitivity": "eager",
+  "showIndicator": true,
+  "snippets": { ";sig": "Klavko team" },
+  "windowsHotkeys": {
+    "cycleCase": { "kind": "none" },
+    "transliterate": { "kind": "chord", "modifiers": ["ctrl", "alt"], "key": "KeyK" }
+  }
+}

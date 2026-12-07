@@ -53,6 +53,8 @@ app: swift
 	cp "$$(cd macos && swift build -c $(CONFIG) $(SWIFT_ARCH) --show-bin-path)/Klavko" $(APP)/Contents/MacOS/
 	cp macos/Resources/Info.plist $(APP)/Contents/
 	cp macos/Resources/AppIcon.icns $(APP)/Contents/Resources/
+	# Drop debug-map and local symbols: they double the size of a CI build.
+	strip -S -x $(APP)/Contents/MacOS/Klavko
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@echo "Built $(APP)"
 

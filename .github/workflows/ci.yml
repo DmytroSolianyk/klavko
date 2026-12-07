@@ -44,3 +44,4 @@ jobs:
         run: |
           make check dmg UNIVERSAL=1
           lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64
+          ls -l build/Klavko.app/Contents/MacOS/Klavko build/*.dmg

@@ -136,6 +136,7 @@ pub fn paste(p: Paste, notify: HWND, done_message: u32) {
         wait_for_modifiers_up();
         // Let the app in front take the keyboard back from the menu.
         thread::sleep(Duration::from_millis(100));
+        trace(&format!("focus: {}", super::focus::focused_class()));
         let saved = p.restore.then(|| clipboard::snapshot(owner));
         // A history item goes back on the clipboard for good, like a copy;
         // otherwise the text is only passing through.

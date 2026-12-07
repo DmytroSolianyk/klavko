@@ -463,6 +463,10 @@ unsafe extern "system" fn window_proc(
                 with_app(|app| app.busy = false);
                 return 0;
             };
+            super::trace(&format!(
+                "clipboard menu: text on clipboard: {}",
+                current.is_some()
+            ));
             let previous = GetForegroundWindow();
             let at = popup::menu_point(previous);
             let chosen = popup::show(hwnd, &entries, at, previous);

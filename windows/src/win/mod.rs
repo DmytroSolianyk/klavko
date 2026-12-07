@@ -23,3 +23,16 @@ pub fn attach_console() {
         AttachConsole(ATTACH_PARENT_PROCESS);
     }
 }
+
+static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns on step tracing (only `--e2e` does). Traces name steps, never text.
+pub fn enable_trace() {
+    TRACE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn trace(step: &str) {
+    if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
+        println!("  · {step}");
+    }
+}

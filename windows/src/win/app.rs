@@ -215,7 +215,10 @@ impl App {
                     }
                 }
                 Command::LayoutChanged(_) => self.refresh_tray(false),
-                Command::Hotkey(action) if tools::uses_selection(action) && !self.busy => {
+                Command::Hotkey(action) if self.busy => {
+                    super::trace(&format!("hotkey {action:?} ignored: busy"));
+                }
+                Command::Hotkey(action) if tools::uses_selection(action) => {
                     if let Some(c) = &mut self.controller {
                         self.busy = true;
                         c.reset();

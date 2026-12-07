@@ -123,6 +123,7 @@ struct Results {
 }
 
 pub fn run() -> ExitCode {
+    super::enable_trace();
     let (Some(us), Some(uk)) = (Loaded::new("00000409"), Loaded::new("00020422")) else {
         println!("FAIL load layouts");
         return ExitCode::FAILURE;

@@ -32,13 +32,14 @@ struct Open;
 impl Open {
     /// Another app may hold the clipboard for a moment: retry briefly.
     fn new(owner: HWND) -> Option<Self> {
-        for _ in 0..20 {
+        for _ in 0..50 {
             // SAFETY: closed again in `drop`.
             if unsafe { OpenClipboard(owner) } != 0 {
                 return Some(Open);
             }
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(20));
         }
+        super::trace("clipboard: could not open");
         None
     }
 }

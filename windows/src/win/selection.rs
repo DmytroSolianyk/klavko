@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, PostMessageW, HWND_MESSAGE, SW_SHOWNORMAL,
 };
 
-use super::{clipboard, send, wide};
+use super::{clipboard, send, trace, wide};
 use crate::hotkeys::HotkeyAction;
 use crate::tools::{transform, web_url};
 
@@ -89,9 +89,15 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
                 std::ptr::null(),
             )
         };
+        trace(&format!("tool {action:?}: start"));
         wait_for_modifiers_up();
         let saved = clipboard::snapshot(owner);
         let selected = copy_selection(owner);
+        trace(if selected.is_some() {
+            "copied"
+        } else {
+            "nothing copied"
+        });
         match selected {
             Some(text) if matches!(action, HotkeyAction::SearchWeb | HotkeyAction::Translate) => {
                 clipboard::restore(owner, &saved);
@@ -101,6 +107,7 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
             }
             Some(text) => match transform(action, &text, &engine) {
                 Some(r) if clipboard::set_text(owner, &r.text, true) => {
+                    trace("pasting");
                     send::shortcut_ctrl(0x56); // V
                     if let Some(id) = &r.layout {
                         send::switch_layout(id);
@@ -109,10 +116,18 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
                     thread::sleep(Duration::from_millis(400));
                     clipboard::restore(owner, &saved);
                 }
-                _ => clipboard::restore(owner, &saved),
+                other => {
+                    trace(if other.is_some() {
+                        "set_text failed"
+                    } else {
+                        "no change"
+                    });
+                    clipboard::restore(owner, &saved)
+                }
             },
             None => clipboard::restore(owner, &saved),
         }
+        trace("done");
         // SAFETY: our own window; posting to the app window is always allowed.
         unsafe {
             DestroyWindow(owner);

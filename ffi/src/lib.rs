@@ -60,6 +60,34 @@ pub struct LayoutPair {
     pub second: String,
 }
 
+/// How eagerly words that are not in the dictionary get converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Sensitivity {
+    Cautious,
+    Normal,
+    Eager,
+}
+
+impl From<Sensitivity> for core::Sensitivity {
+    fn from(s: Sensitivity) -> Self {
+        match s {
+            Sensitivity::Cautious => Self::Cautious,
+            Sensitivity::Normal => Self::Normal,
+            Sensitivity::Eager => Self::Eager,
+        }
+    }
+}
+
+impl From<core::Sensitivity> for Sensitivity {
+    fn from(s: core::Sensitivity) -> Self {
+        match s {
+            core::Sensitivity::Cautious => Self::Cautious,
+            core::Sensitivity::Normal => Self::Normal,
+            core::Sensitivity::Eager => Self::Eager,
+        }
+    }
+}
+
 /// A snippet: `abbreviation` expands to `text` at the end of a word.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Snippet {
@@ -74,6 +102,7 @@ pub struct EngineSettings {
     pub fix_inverted_caps: bool,
     pub fix_two_initial_caps: bool,
     pub learn_after_undos: u32,
+    pub sensitivity: Sensitivity,
     pub snippets: Vec<Snippet>,
 }
 
@@ -85,6 +114,7 @@ impl From<EngineSettings> for core::Settings {
             fix_inverted_caps: s.fix_inverted_caps,
             fix_two_initial_caps: s.fix_two_initial_caps,
             learn_after_undos: s.learn_after_undos,
+            sensitivity: s.sensitivity.into(),
             snippets: s
                 .snippets
                 .into_iter()
@@ -106,6 +136,7 @@ impl From<core::Settings> for EngineSettings {
             fix_inverted_caps: s.fix_inverted_caps,
             fix_two_initial_caps: s.fix_two_initial_caps,
             learn_after_undos: s.learn_after_undos,
+            sensitivity: s.sensitivity.into(),
             snippets: s
                 .snippets
                 .into_iter()

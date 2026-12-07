@@ -46,6 +46,21 @@ enum SelfTest {
             let snippet = engine.boundary(ch: " ")
             expect("expand snippet", snippet?.kind == .snippet && snippet?.insert == "Klavko ")
 
+            settings.sensitivity = .cautious
+            engine.setSettings(settings: settings)
+            expect("sensitivity setting", engine.settings().sensitivity == .cautious)
+
+            expect("hotkey display", HotkeyAction.clipboard.defaultHotkey.display == "⌃⌥V"
+                && HotkeyAction.convertLastWord.defaultHotkey.display == "⇧ ⇧")
+            var stored = StoredSettings()
+            stored.setHotkey(.chord([.maskControl, .maskAlternate], 8), for: .transliterate)
+            expect("hotkey moves from its old action",
+                   stored.action(for: .chord([.maskControl, .maskAlternate], 8)) == .transliterate
+                       && stored.hotkey(for: .cycleCase) == .none)
+            let old = try JSONDecoder().decode(StoredSettings.self, from: Data(#"{"autoConvert": false}"#.utf8))
+            expect("old config loads with defaults", !old.autoConvert && old.sensitivity == .normal
+                && old.pairs == nil && old.hotkey(for: .clipboard) == HotkeyAction.clipboard.defaultHotkey)
+
             do {
                 _ = try KlavkoEngine(layouts: [], settings: settings)
                 expect("reject empty layouts", false)

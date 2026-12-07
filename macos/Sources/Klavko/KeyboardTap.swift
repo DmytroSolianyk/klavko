@@ -64,39 +64,3 @@ final class KeyboardTap {
         return handler(type, event) ? nil : Unmanaged.passUnretained(event)
     }
 }
-
-/// Detects a modifier tapped twice quickly on its own (e.g. Shift, Shift).
-struct DoubleTapDetector {
-    let flag: CGEventFlags
-    var window: TimeInterval = 0.35
-    private var wasDown = false
-    private var lastTap: TimeInterval = 0
-
-    init(flag: CGEventFlags) {
-        self.flag = flag
-    }
-
-    /// Any other key cancels a pending double tap.
-    mutating func cancel() {
-        lastTap = 0
-    }
-
-    /// Feed `flagsChanged` events; returns true on the second tap.
-    mutating func feed(_ flags: CGEventFlags, at time: TimeInterval) -> Bool {
-        let others: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
-        let onlyThis = flags.intersection(others) == flag
-        let isDown = flags.contains(flag)
-        defer { wasDown = isDown }
-        guard isDown, !wasDown else { return false }
-        guard onlyThis else {
-            lastTap = 0
-            return false
-        }
-        if time - lastTap < window {
-            lastTap = 0
-            return true
-        }
-        lastTap = time
-        return false
-    }
-}

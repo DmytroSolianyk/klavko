@@ -69,12 +69,11 @@ struct MenuContent: View {
 
         Divider()
         Menu("Hotkeys") {
-            Text("Shift Shift — convert last word")
-            Text("Option Option — convert selection")
-            Text("Backspace after a fix — undo it")
-            Divider()
-            Text("On selected text:")
-            ForEach(TextTool.allCases, id: \.self) { Text($0.hint) }
+            ForEach(HotkeyAction.allCases) { action in
+                let key = state.settings.hotkey(for: action).display
+                Text("\(key.isEmpty ? "—" : key)   \(action.title)")
+            }
+            Text("⌫ right after a fix   Undo it")
         }
         Menu("Clipboard") {
             Toggle("Keep History", isOn: $state.settings.clipboardHistory)
@@ -89,11 +88,8 @@ struct MenuContent: View {
             Button("Fix Layout in Clipboard") { state.convertClipboard() }
             Button("Transliterate Clipboard") { state.transliterateClipboard() }
         }
-        Menu("Snippets (\(state.settings.snippets.count))") {
-            Button("Edit Settings File…") { state.openSettingsFile() }
-            Button("Reload Settings") { state.reloadSettings() }
-        }
-
+        Button("Settings…") { state.openSettings() }
+            .keyboardShortcut(",")
         Divider()
         Button("About Klavko") { showAbout() }
         Button("Klavko on GitHub") { NSWorkspace.shared.open(projectURL) }

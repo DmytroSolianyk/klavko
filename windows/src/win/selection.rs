@@ -37,16 +37,23 @@ fn wait_for_modifiers_up() {
 }
 
 /// Presses Ctrl+C and returns the copied text; `None` if nothing was selected.
+/// Tries twice: an app that is busy with the clipboard (e.g. a clipboard sync)
+/// can make the first copy fail.
 fn copy_selection(owner: HWND) -> Option<String> {
-    let before = clipboard::sequence();
-    send::shortcut_ctrl(0x43); // C
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(600) {
-        thread::sleep(Duration::from_millis(20));
-        if clipboard::sequence() != before {
-            // Give the app a moment to finish writing all formats.
+    for attempt in 0..2 {
+        let before = clipboard::sequence();
+        send::shortcut_ctrl(0x43); // C
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
             thread::sleep(Duration::from_millis(20));
-            return clipboard::text(owner).filter(|t| !t.is_empty());
+            if clipboard::sequence() != before {
+                // Give the app a moment to finish writing all formats.
+                thread::sleep(Duration::from_millis(20));
+                return clipboard::text(owner).filter(|t| !t.is_empty());
+            }
+        }
+        if attempt == 0 {
+            trace("copy: no change, retrying");
         }
     }
     None

@@ -252,6 +252,7 @@ pub fn run() -> ExitCode {
             )
         };
         clipboard::set_text(owner, "keep me", false);
+        thread::sleep(Duration::from_millis(500));
         const CTRL: u16 = 0x1D;
         const ALT: u16 = 0x38;
         set_selected(edit, "Ghbdsn cdsn");

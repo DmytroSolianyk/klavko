@@ -297,6 +297,53 @@ impl HotkeyMatcher {
     }
 }
 
+/// What recording a hotkey in the settings window came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recorded {
+    /// Keep listening.
+    Pending,
+    /// Esc: keep the old hotkey.
+    Cancel,
+    /// The new hotkey (`Hotkey::None` after Backspace: no hotkey).
+    Set(Hotkey),
+}
+
+/// Records a hotkey from raw key events: a key with Ctrl, Alt or Win, or a
+/// modifier tapped twice. Esc cancels, Backspace clears.
+#[derive(Debug, Default)]
+pub struct Recorder {
+    matcher: HotkeyMatcher,
+}
+
+impl Recorder {
+    pub fn modifier(&mut self, m: Modifier, down: bool, time_ms: u64) -> Recorded {
+        match self.matcher.modifier(m, down, time_ms) {
+            Some(h) => Recorded::Set(h),
+            None => Recorded::Pending,
+        }
+    }
+
+    /// A non-modifier key went down; `code` is its W3C code, or `Escape`.
+    /// Keys without a code (arrows, F-keys) cannot be part of a hotkey.
+    pub fn key_down(&mut self, code: &str) -> Recorded {
+        if self.matcher.held().is_empty() {
+            match code {
+                "Escape" => return Recorded::Cancel,
+                "Backspace" => return Recorded::Set(Hotkey::None),
+                _ => {}
+            }
+        }
+        if code.is_empty() || code == "Escape" {
+            self.matcher.cancel();
+            return Recorded::Pending;
+        }
+        match self.matcher.key_down(code) {
+            Some(h) => Recorded::Set(h),
+            None => Recorded::Pending,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +423,40 @@ mod tests {
         m.modifier(Ctrl, false, 60);
         m.modifier(Shift, true, 100);
         assert_eq!(m.key_down("KeyA"), None, "Shift alone is typing");
+    }
+
+    #[test]
+    fn recorder() {
+        let mut r = Recorder::default();
+        assert_eq!(r.key_down("KeyV"), Recorded::Pending, "no modifier");
+        assert_eq!(r.modifier(Modifier::Ctrl, true, 0), Recorded::Pending);
+        assert_eq!(r.modifier(Modifier::Alt, true, 10), Recorded::Pending);
+        assert_eq!(
+            r.key_down("KeyV"),
+            Recorded::Set(Hotkey::chord(&[Modifier::Ctrl, Modifier::Alt], "KeyV"))
+        );
+
+        let mut r = Recorder::default();
+        r.modifier(Modifier::Shift, true, 0);
+        r.modifier(Modifier::Shift, false, 50);
+        r.modifier(Modifier::Shift, true, 150);
+        assert_eq!(
+            r.modifier(Modifier::Shift, false, 200),
+            Recorded::Set(Hotkey::double_tap(Modifier::Shift))
+        );
+
+        let mut r = Recorder::default();
+        assert_eq!(r.key_down("Escape"), Recorded::Cancel);
+        assert_eq!(r.key_down("Backspace"), Recorded::Set(Hotkey::None));
+        r.modifier(Modifier::Ctrl, true, 0);
+        assert_eq!(
+            r.key_down(""),
+            Recorded::Pending,
+            "Ctrl+F5 is not supported"
+        );
+        assert_eq!(
+            r.key_down("Backspace"),
+            Recorded::Set(Hotkey::chord(&[Modifier::Ctrl], "Backspace"))
+        );
     }
 }

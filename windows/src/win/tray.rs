@@ -34,6 +34,7 @@ pub mod cmd {
     pub const SOUNDS: usize = 9;
     pub const INDICATOR: usize = 10;
     pub const AUTOSTART: usize = 11;
+    pub const SETTINGS: usize = 12;
 }
 
 /// What the menu shows.
@@ -157,6 +158,8 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
 
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&state.title).as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_STRING, cmd::SETTINGS, wide("Settings…").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(
             menu,

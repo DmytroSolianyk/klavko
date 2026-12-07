@@ -16,6 +16,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::controller::Field;
 
+/// Whether the foreground window is Klavko's own (the settings window).
+pub fn foreground_is_own() -> bool {
+    let mut pid = 0u32;
+    // SAFETY: plain queries.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        pid == windows_sys::Win32::System::Threading::GetCurrentProcessId()
+    }
+}
+
 /// File name of the foreground app's executable, lower case (`notepad.exe`).
 pub fn foreground_exe() -> Option<String> {
     // SAFETY: every handle is checked and closed; the buffer size is passed in.

@@ -16,7 +16,9 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, VK_CAPITAL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, GetKeyboardLayout, VK_CAPITAL, VK_ESCAPE,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -31,14 +33,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::focus::{self, FieldWatcher};
 use super::indicator::Indicator;
+use super::settings::{self, LayoutInfo, Settings};
 use super::{autostart, clipboard, layouts, popup, selection, send, sound, tray, wide};
 use crate::clips::{self, Choice, History};
 use crate::config::Config;
-use crate::controller::{Command, Controller, KeyEvent};
+use crate::controller::{key_code, Command, Controller, KeyEvent};
 use crate::feedback::Sound;
+use crate::hotkeys::{HotkeyAction, Recorded, Recorder};
 use crate::output::steps;
 use crate::tools;
 use crate::vk::classify;
+use crate::vk::KeyClass;
 
 /// Tray icon callbacks.
 const WM_TRAY: u32 = WM_APP + 1;
@@ -48,6 +53,10 @@ const WM_DEFERRED: u32 = WM_APP + 2;
 const WM_TOOL_DONE: u32 = WM_APP + 3;
 /// Show the clipboard menu (the hotkey's modifiers are up by now).
 const WM_CLIPBOARD_MENU: u32 = WM_APP + 4;
+/// The settings window changed the config.
+const WM_SETTINGS_CHANGED: u32 = WM_APP + 5;
+/// Open the settings window (tray menu; the end-to-end test posts it too).
+pub const WM_OPEN_SETTINGS: u32 = WM_APP + 6;
 
 struct App {
     hwnd: HWND,
@@ -74,6 +83,12 @@ struct App {
     shown_layout: String,
     /// How often the indicator was shown and sounds were played (for `--e2e`).
     feedback: Feedback,
+    /// State shared with the settings window.
+    shared: settings::Handle,
+    settings: Settings,
+    /// Records a hotkey for the settings window.
+    recorder: Recorder,
+    recording_for: Option<HotkeyAction>,
 }
 
 /// Counts of feedback given, checked by the end-to-end test.
@@ -141,7 +156,13 @@ impl App {
             indicator: Indicator::create(),
             shown_layout: foreground_layout(),
             feedback: Feedback::default(),
+            shared: settings::Handle::default(),
+            settings: Settings::new(settings::Handle::default()),
+            recorder: Recorder::default(),
+            recording_for: None,
         };
+        app.settings = Settings::new(app.shared.clone());
+        app.publish();
         // SAFETY: our own window; the listener goes away with it.
         unsafe { AddClipboardFormatListener(hwnd) };
         app.refresh_tray(true);
@@ -177,6 +198,81 @@ impl App {
             c.reset();
         }
         self.refresh_tray(false);
+    }
+
+    /// Hands the config (and what the window shows besides) to the settings window.
+    fn publish(&self) {
+        let layouts = layouts::installed()
+            .into_iter()
+            .filter_map(|hkl| {
+                let lang = layouts::lang(hkl)?;
+                let id = layouts::id(hkl);
+                let name = match lang {
+                    klavko_core::Lang::En => "English",
+                    klavko_core::Lang::Uk => "Ukrainian",
+                    klavko_core::Lang::Ru => "Russian",
+                };
+                Some(LayoutInfo {
+                    name: format!("{name} ({id})"),
+                    id,
+                    lang,
+                })
+            })
+            .collect();
+        let mut s = settings::lock(&self.shared);
+        s.config = self.config.clone();
+        s.layouts = layouts;
+        s.autostart = autostart::enabled();
+        s.repaint();
+    }
+
+    fn open_settings(&mut self) {
+        self.publish();
+        self.settings.show(self.hwnd, WM_SETTINGS_CHANGED);
+    }
+
+    /// Applies a config changed in the settings window.
+    fn apply(&mut self, config: Config) {
+        if config == self.config {
+            return;
+        }
+        if !config.clipboard_history {
+            self.history.clear();
+        }
+        if let Some(c) = &mut self.controller {
+            c.set_config(config.clone());
+        }
+        self.config = config;
+        self.save_config();
+        self.foreground_changed();
+    }
+
+    /// A key while the settings window records a hotkey. Returns whether to
+    /// swallow it (keys other than modifiers go to the recorder only).
+    fn record(&mut self, action: HotkeyAction, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+        if self.recording_for != Some(action) {
+            self.recorder = Recorder::default();
+            self.recording_for = Some(action);
+        }
+        let class = classify(k.vkCode, k.scanCode, k.flags & LLKHF_EXTENDED != 0);
+        let result = match class {
+            KeyClass::Modifier(m) => self.recorder.modifier(m, down, k.time as u64),
+            _ if !down => Recorded::Pending,
+            _ if k.vkCode == u32::from(VK_ESCAPE) => self.recorder.key_down("Escape"),
+            other => self.recorder.key_down(&key_code(other)),
+        };
+        if result != Recorded::Pending {
+            let mut s = settings::lock(&self.shared);
+            if let Recorded::Set(hotkey) = result {
+                s.config.set_hotkey(hotkey, action);
+                // SAFETY: posting to our own window.
+                unsafe { PostMessageW(self.hwnd, WM_SETTINGS_CHANGED, 0, 0) };
+            }
+            s.recording = None;
+            s.repaint();
+            self.recording_for = None;
+        }
+        !matches!(class, KeyClass::Modifier(_))
     }
 
     /// Whether a clipboard change now should go into the history.
@@ -229,6 +325,11 @@ impl App {
     /// A key event from the hook. Returns the actions to send right away and
     /// whether to swallow the key.
     fn key(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> (bool, Vec<klavko_core::Action>) {
+        let recording = settings::lock(&self.shared).recording;
+        if let Some(action) = recording {
+            return (self.record(action, k, down), Vec::new());
+        }
+        self.recording_for = None;
         let layout = foreground_layout();
         let known = self
             .controller
@@ -251,7 +352,8 @@ impl App {
             // SAFETY: plain query of the toggle state.
             caps_lock: unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
             layout,
-            enabled: !self.paused && !self.excluded && !self.busy,
+            // Klavko's own windows (settings) are left alone.
+            enabled: !self.paused && !self.excluded && !self.busy && !focus::foreground_is_own(),
             field: self.field.field(),
         };
         let outcome = controller.key(&ev);
@@ -285,6 +387,7 @@ impl App {
                         if !self.config.exceptions.contains(&word) {
                             self.config.exceptions.push(word);
                             self.save_config();
+                            self.publish();
                         }
                     }
                 }
@@ -377,6 +480,7 @@ impl App {
                 self.save_config();
             }
             tray::cmd::AUTOSTART => autostart::set(!autostart::enabled()),
+            tray::cmd::SETTINGS => self.open_settings(),
             tray::cmd::FIX_CLIPBOARD | tray::cmd::TRANSLITERATE_CLIPBOARD => {
                 let choice = if cmd == tray::cmd::FIX_CLIPBOARD {
                     Choice::FixedLayout
@@ -474,7 +578,10 @@ unsafe extern "system" fn window_proc(
             if matches!(event, WM_LBUTTONUP | WM_RBUTTONUP) {
                 if let Some(state) = with_app(|app| app.menu_state()) {
                     let cmd = tray::menu(hwnd, &state);
-                    with_app(|app| app.menu_command(cmd));
+                    with_app(|app| {
+                        app.menu_command(cmd);
+                        app.publish();
+                    });
                 }
             }
             0
@@ -523,6 +630,17 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_MENUCHAR => popup::menu_char(lparam as _),
+        WM_OPEN_SETTINGS => {
+            with_app(App::open_settings);
+            0
+        }
+        WM_SETTINGS_CHANGED => {
+            with_app(|app| {
+                let config = settings::lock(&app.shared).config.clone();
+                app.apply(config);
+            });
+            0
+        }
         WM_CLIPBOARDUPDATE => {
             if with_app(|app| app.recording()) == Some(true) {
                 if let Some(text) = clipboard::text_for_history(hwnd) {

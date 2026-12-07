@@ -11,6 +11,7 @@ pub mod popup;
 pub mod selection;
 pub mod self_test;
 pub mod send;
+pub mod settings;
 pub mod sound;
 pub mod tray;
 

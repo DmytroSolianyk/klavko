@@ -214,6 +214,39 @@ impl Config {
     }
 }
 
+/// Pairs the user can turn on: every English layout with every other one.
+pub fn possible_pairs(layouts: &[(String, Lang)]) -> Vec<(String, String)> {
+    layouts
+        .iter()
+        .filter(|(_, lang)| *lang == Lang::En)
+        .flat_map(|(en, _)| {
+            layouts
+                .iter()
+                .filter(|(_, lang)| *lang != Lang::En)
+                .map(move |(id, _)| (en.clone(), id.clone()))
+        })
+        .collect()
+}
+
+impl Config {
+    /// Turns a pair on or off; the choice is kept from then on (not the automatic pairs).
+    pub fn set_pair(&mut self, layouts: &[(String, Lang)], pair: &(String, String), on: bool) {
+        let mut pairs: Vec<Pair> = self
+            .active_pairs(layouts)
+            .into_iter()
+            .filter(|p| p != pair)
+            .map(|(first, second)| Pair { first, second })
+            .collect();
+        if on {
+            pairs.push(Pair {
+                first: pair.0.clone(),
+                second: pair.1.clone(),
+            });
+        }
+        self.pairs = Some(pairs);
+    }
+}
+
 /// The first English layout paired with every other layout.
 pub fn auto_pairs(layouts: &[(String, Lang)]) -> Vec<(String, String)> {
     let Some((en, _)) = layouts.iter().find(|(_, lang)| *lang == Lang::En) else {
@@ -329,5 +362,22 @@ mod tests {
         assert_eq!(Config::load(&path), Config::default());
         assert!(dir.join("config.broken.json").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn choosing_pairs() {
+        let layouts = vec![
+            ("us".to_string(), Lang::En),
+            ("uk".to_string(), Lang::Uk),
+            ("ru".to_string(), Lang::Ru),
+        ];
+        let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(possible_pairs(&layouts), [p("us", "uk"), p("us", "ru")]);
+        let mut c = Config::default();
+        assert_eq!(c.active_pairs(&layouts), [p("us", "uk"), p("us", "ru")]);
+        c.set_pair(&layouts, &p("us", "ru"), false);
+        assert_eq!(c.active_pairs(&layouts), [p("us", "uk")]);
+        c.set_pair(&layouts, &p("us", "ru"), true);
+        assert_eq!(c.active_pairs(&layouts), [p("us", "uk"), p("us", "ru")]);
     }
 }

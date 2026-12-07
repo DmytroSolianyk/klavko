@@ -16,10 +16,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, VK_MENU,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-    PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
-    SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, FindWindowW, GetForegroundWindow, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_DESTROY,
+    WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::layouts::{self, Loaded};
@@ -125,6 +125,27 @@ struct Results {
     menu_kept: String,
     menu_history: String,
     menu_clipboard: String,
+    settings_opened: bool,
+    settings_reopened: bool,
+}
+
+/// Opens the settings window through the app, waits for it, then closes it.
+fn settings_window(app_window: Handle) -> bool {
+    // SAFETY: posting to the app window; plain window queries.
+    unsafe {
+        PostMessageW(app_window.hwnd(), app::WM_OPEN_SETTINGS, 0, 0);
+        for _ in 0..50 {
+            thread::sleep(Duration::from_millis(100));
+            let w = FindWindowW(std::ptr::null(), wide("Klavko Settings").as_ptr());
+            if !w.is_null() && IsWindowVisible(w) != 0 {
+                thread::sleep(Duration::from_millis(500));
+                PostMessageW(w, WM_CLOSE, 0, 0);
+                thread::sleep(Duration::from_millis(1000));
+                return true;
+            }
+        }
+        false
+    }
 }
 
 pub fn run() -> ExitCode {
@@ -227,6 +248,7 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
+    let app_handle = Handle(app_window as usize);
     let typist = thread::spawn(move || {
         thread::sleep(Duration::from_millis(800));
         // g h b d s n Space
@@ -292,6 +314,10 @@ pub fn run() -> ExitCode {
         let menu_history = text(edit);
         let menu_clipboard = clipboard::text(owner).unwrap_or_default();
 
+        // Settings window: open, close and open again.
+        let settings_opened = settings_window(app_handle);
+        let settings_reopened = settings_opened && settings_window(app_handle);
+
         // SAFETY: posting to a window owned by the test thread.
         unsafe { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0) };
         Results {
@@ -306,6 +332,8 @@ pub fn run() -> ExitCode {
             menu_kept,
             menu_history,
             menu_clipboard,
+            settings_opened,
+            settings_reopened,
         }
     });
 
@@ -371,6 +399,16 @@ pub fn run() -> ExitCode {
         "sounds played",
         feedback.sounds >= 3,
         &feedback.sounds.to_string(),
+    );
+    expect(
+        "settings window opens",
+        r.settings_opened,
+        &r.settings_opened.to_string(),
+    );
+    expect(
+        "…and opens again after closing",
+        r.settings_reopened,
+        &r.settings_reopened.to_string(),
     );
     // Start with Windows: on and off again, leaving it as it was.
     let was = autostart::enabled();

@@ -116,6 +116,17 @@ pub fn show(hwnd: HWND, entries: &[Entry], at: POINT, previous: HWND) -> usize {
             }
         }
         take_foreground(hwnd);
+        let fg = GetForegroundWindow();
+        super::trace(&format!(
+            "menu: foreground is {}",
+            if fg == hwnd {
+                "klavko"
+            } else if fg == previous {
+                "previous"
+            } else {
+                "other"
+            }
+        ));
         let chosen = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN,

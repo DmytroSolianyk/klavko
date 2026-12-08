@@ -189,8 +189,13 @@ impl Controller {
                     return out;
                 }
             }
-            // Shortcuts (Ctrl+C) and AltGr characters are not typing.
-            self.engine.handle(Input::Reset);
+            // Shortcuts (Ctrl+C) and AltGr characters are not typing. The word
+            // they interrupt is left alone: whole word or nothing.
+            self.engine.handle(if typing {
+                Input::UnknownChar
+            } else {
+                Input::Shortcut
+            });
             return out;
         }
 
@@ -202,7 +207,8 @@ impl Controller {
         let input = match ev.class {
             KeyClass::Char(key) => match self.char_for(key, ev.caps_lock) {
                 Some(c) => Input::Char(c),
-                None => Input::Reset,
+                // A dead key or a key the layout tables do not know.
+                None => Input::UnknownChar,
             },
             KeyClass::Boundary(c) => Input::Boundary(c),
             KeyClass::Backspace => Input::Backspace,
@@ -472,6 +478,42 @@ mod tests {
         assert_eq!(o, Outcome::default());
         s.ev(ctrl, false);
         assert_eq!(s.space(), Outcome::default());
+    }
+
+    #[test]
+    fn whole_word_or_nothing() {
+        let ctrl = KeyClass::Modifier(Modifier::Ctrl);
+        let alt = KeyClass::Modifier(Modifier::Alt);
+
+        // Ctrl+V in the middle of a word: its end is not converted alone.
+        let mut s = Sim::new();
+        s.type_keys(&GHBDSN[..3]);
+        s.ev(ctrl, true);
+        s.ev(KeyClass::Char(Key::KeyV), true);
+        s.ev(ctrl, false);
+        s.type_keys(&GHBDSN[3..]);
+        assert_eq!(s.space(), Outcome::default());
+
+        // An AltGr character in the middle of a word.
+        let mut s = Sim::new();
+        s.c.set_altgr_keys("us", HashSet::from([Key::KeyE]));
+        s.type_keys(&GHBDSN[..3]);
+        s.ev(ctrl, true);
+        s.ev(alt, true);
+        s.ev(KeyClass::Char(Key::KeyE), true);
+        s.ev(alt, false);
+        s.ev(ctrl, false);
+        s.type_keys(&GHBDSN[3..]);
+        assert_eq!(s.space(), Outcome::default());
+
+        // Backspace over an accidental space: the whole word is converted.
+        let mut s = Sim::new();
+        s.type_keys(&GHBDSN[..3]);
+        assert_eq!(s.space(), Outcome::default());
+        assert_eq!(s.press(KeyClass::Backspace), Outcome::default());
+        s.type_keys(&GHBDSN[3..]);
+        let a = run(&s.space()).map(|a| (a.delete, a.insert.clone()));
+        assert_eq!(a, Some((6, "привіт ".to_string())));
     }
 
     #[test]

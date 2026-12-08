@@ -16,12 +16,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::controller::Field;
 
-/// The thread of the foreground window.
-pub fn foreground_thread() -> u32 {
-    // SAFETY: plain queries.
-    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut()) }
-}
-
 /// File name of the foreground app's executable, lower case (`notepad.exe`).
 pub fn foreground_exe() -> Option<String> {
     // SAFETY: every handle is checked and closed; the buffer size is passed in.

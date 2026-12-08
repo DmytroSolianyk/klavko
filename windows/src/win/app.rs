@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::focus::{self, FieldWatcher};
 use super::indicator::Indicator;
-use super::settings::{self, LayoutInfo, Settings};
+use super::settings::{self, LayoutInfo};
 use super::{autostart, clipboard, layouts, popup, selection, send, sound, tray, wide};
 use crate::clips::{self, Choice, History};
 use crate::config::Config;
@@ -85,7 +85,6 @@ struct App {
     feedback: Feedback,
     /// State shared with the settings window.
     shared: settings::Handle,
-    settings: Settings,
     /// Records a hotkey for the settings window.
     recorder: Recorder,
     recording_for: Option<HotkeyAction>,
@@ -157,11 +156,9 @@ impl App {
             shown_layout: foreground_layout(),
             feedback: Feedback::default(),
             shared: settings::Handle::default(),
-            settings: Settings::new(settings::Handle::default()),
             recorder: Recorder::default(),
             recording_for: None,
         };
-        app.settings = Settings::new(app.shared.clone());
         app.publish();
         // SAFETY: our own window; the listener goes away with it.
         unsafe { AddClipboardFormatListener(hwnd) };
@@ -205,17 +202,9 @@ impl App {
         let layouts = layouts::installed()
             .into_iter()
             .filter_map(|hkl| {
-                let lang = layouts::lang(hkl)?;
-                let id = layouts::id(hkl);
-                let name = match lang {
-                    klavko_core::Lang::En => "English",
-                    klavko_core::Lang::Uk => "Ukrainian",
-                    klavko_core::Lang::Ru => "Russian",
-                };
                 Some(LayoutInfo {
-                    name: format!("{name} ({id})"),
-                    id,
-                    lang,
+                    lang: layouts::lang(hkl)?,
+                    id: layouts::id(hkl),
                 })
             })
             .collect();
@@ -223,12 +212,13 @@ impl App {
         s.config = self.config.clone();
         s.layouts = layouts;
         s.autostart = autostart::enabled();
-        s.repaint();
+        drop(s);
+        settings::refresh();
     }
 
     fn open_settings(&mut self) {
         self.publish();
-        self.settings.show(self.hwnd, WM_SETTINGS_CHANGED);
+        settings::show(&self.shared, self.hwnd, WM_SETTINGS_CHANGED);
     }
 
     /// Applies a config changed in the settings window.
@@ -269,7 +259,8 @@ impl App {
                 unsafe { PostMessageW(self.hwnd, WM_SETTINGS_CHANGED, 0, 0) };
             }
             s.recording = None;
-            s.repaint();
+            drop(s);
+            settings::refresh();
             self.recording_for = None;
         }
         !matches!(class, KeyClass::Modifier(_))
@@ -325,10 +316,7 @@ impl App {
     /// A key event from the hook. Returns the actions to send right away and
     /// whether to swallow the key.
     fn key(&mut self, k: &KBDLLHOOKSTRUCT, down: bool) -> (bool, Vec<klavko_core::Action>) {
-        let (recording, settings_thread) = {
-            let s = settings::lock(&self.shared);
-            (s.recording, s.window_thread)
-        };
+        let recording = settings::lock(&self.shared).recording;
         if let Some(action) = recording {
             return (self.record(action, k, down), Vec::new());
         }
@@ -359,7 +347,8 @@ impl App {
             enabled: !self.paused
                 && !self.excluded
                 && !self.busy
-                && (settings_thread == 0 || focus::foreground_thread() != settings_thread),
+                // SAFETY: plain query.
+                && settings::window() != unsafe { GetForegroundWindow() },
             field: self.field.field(),
         };
         let outcome = controller.key(&ev);
@@ -773,6 +762,11 @@ pub fn start(hwnd: HWND, config: Config, config_path: Option<PathBuf>, with_tray
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 }
 
+/// The app's config (for the end-to-end test).
+pub fn config() -> Config {
+    with_app(|app| app.config.clone()).unwrap_or_default()
+}
+
 /// Feedback given so far (for the end-to-end test).
 pub fn feedback() -> Feedback {
     with_app(|app| app.feedback).unwrap_or_default()
@@ -792,6 +786,9 @@ pub fn message_loop() {
     unsafe {
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if settings::dialog_message(&msg) {
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

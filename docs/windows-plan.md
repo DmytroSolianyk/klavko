@@ -125,8 +125,12 @@ windows/                 # крейт klavko-windows, bin "klavko"
   - Автозапуск: значення в `HKCU\…\CurrentVersion\Run`, без прав адміністратора.
 
   `--e2e` перевіряє індикатор, звуки й автозапуск. Ще він відкриває вікно налаштувань, вимикає звуки, записує Ctrl+Alt+K реальними натисканнями, закриває вікно й відкриває знову.
-- CI зберігає `klavko-x64.exe` і `klavko-arm64.exe` як artifact `klavko-windows-experimental` на 14 днів.
-  Для ручної перевірки: Actions → прогін CI → Artifacts.
+- **9.6 готово.** Пакування:
+  - Іконку `windows/klavko.ico` малює той самий `scripts/make-icon.swift` (`make icon`): розміри 16–64 як 32-бітні DIB, 256 — як PNG.
+  - Іконку й версію (Properties → Details, назва «Klavko» у диспетчері задач) вбудовує `build.rs`. Він сам складає `.res` (`windows/src/resources.rs`), тож не потрібні ні `rc.exe`, ні додаткові крейти. `--self-test` перевіряє, що обидва ресурси є в exe.
+  - `scripts/package-windows.sh` пакує `Klavko-X.Y.Z-windows-x64.zip` і `…-arm64.zip`: тека `Klavko` з `klavko.exe`, `README.txt` (запуск, SmartScreen, гарячі клавіші, видалення) і `LICENSE.txt`.
+  - CI зберігає ці zip як artifact `klavko-windows-experimental` на 14 днів. Для ручної перевірки: Actions → прогін CI → Artifacts.
+  - Workflow `Release` збирає ті самі zip і зберігає їх як artifact на 90 днів, але до GitHub Release не додає. Додамо, коли збірку перевіримо на справжній Windows.
 
 ## Підетапи
 

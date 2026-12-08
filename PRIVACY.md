@@ -25,7 +25,8 @@ observe your keystrokes. This document states exactly what happens with that dat
   is paused or in an app where it is disabled. Turning history off clears it.
 - **Settings** (enabled languages, hotkeys, your exception list, excluded apps, snippets) are
   stored locally in `~/Library/Application Support/Klavko/` on macOS and in `%APPDATA%\Klavko\`
-  on Windows. Delete this folder to remove them.
+  on Windows. Delete this folder to remove them. *Start with Windows* adds one value, `Klavko`,
+  under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; turning it off removes it.
 - **Network**: Klavko makes no network connections. No analytics, telemetry, crash reporting,
   advertising or update checks. The only exception is the "search / translate selection" hotkeys: they open
   your default browser with the selected text, and only when you ask for it.

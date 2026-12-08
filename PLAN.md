@@ -138,11 +138,9 @@
 - Опційно Developer ID + нотаризація, якщо роздаватимеш іншим. Потрібен платний
   Apple Developer Program, тому поки не робимо: користувачі відкривають через «Усе одно відкрити».
 
-### Етап 9. Windows (окремий план пізніше)
-- Нова оболонка над тим самим ядром: `WH_KEYBOARD_LL`, `SendInput`,
-  `ActivateKeyboardLayout`, `ToUnicodeEx`, трей-іконка.
-- C#-біндинги через `uniffi-bindgen-cs`. Як альтернатива, оболонку можна
-  написати на Rust з `windows-rs`: це вирішимо на тому етапі.
+### Етап 9. Windows
+- Оболонка на Rust + `windows-rs` над тим самим ядром, вікно налаштувань на стандартних контролах Win32.
+- Детальний план, підетапи 9.1–9.6 і ризики: [docs/windows-plan.md](docs/windows-plan.md).
 
 ---
 
@@ -159,7 +157,7 @@ klavko/
 ├── macos/
 │   ├── Package.swift
 │   └── Sources/Klavko/   # SwiftUI + event tap
-├── windows/              # пізніше
+├── windows/              # оболонка для Windows (етап 9)
 ├── Makefile
 └── PLAN.md
 ```

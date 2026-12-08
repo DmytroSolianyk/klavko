@@ -24,8 +24,17 @@ pub enum Input {
     /// A word boundary: space, tab or return (the character itself).
     Boundary(char),
     /// Anything that moves the cursor or changes context: mouse click,
-    /// arrows, app switch, a Cmd/Ctrl shortcut. Forgets the current word.
+    /// arrows, app switch. Forgets the current word; the next character is
+    /// taken as the start of a new one.
     Reset,
+    /// A shortcut that may change the text at the cursor (Cmd/Ctrl+V, Ctrl+Space,
+    /// formatting). Forgets the current word; if one was being typed, its
+    /// beginning stays on screen, so the rest of it is not converted.
+    Shortcut,
+    /// A character the engine cannot map back to a key (typed with Option or
+    /// AltGr, a dead key). The word it is part of is not converted: Klavko
+    /// converts a whole word or nothing.
+    UnknownChar,
     /// The system layout changed (to the layout with this id).
     LayoutChanged(String),
     /// The "convert last word" hotkey.
@@ -107,6 +116,11 @@ struct LastWord {
     boundary: char,
     /// Set if `text` is an automatic correction that Backspace can undo.
     undo: Option<Undo>,
+    /// The word may start before `text` (see [`Engine::partial`]).
+    partial: bool,
+    /// The user chose this spelling (converted it with the hotkey or undid a
+    /// correction): if they return into the word, do not auto-convert it.
+    keep: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -126,6 +140,10 @@ pub struct Engine {
     word: String,
     /// The current word was converted with the hotkey: do not auto-convert it.
     manual_word: bool,
+    /// `word` may be only the end of the word on screen (the engine lost track
+    /// of its beginning) or mixes layouts. Such a word is never converted:
+    /// converting only part of it would leave it half in one language.
+    partial: bool,
     last: Option<LastWord>,
 }
 
@@ -142,6 +160,7 @@ impl Engine {
             current: 0,
             word: String::new(),
             manual_word: false,
+            partial: false,
             last: None,
         }
     }
@@ -205,6 +224,11 @@ impl Engine {
     pub fn handle(&mut self, input: Input) -> Option<Action> {
         match input {
             Input::Char(c) => {
+                // A character this layout cannot type (a dead-key accent, a
+                // pasted symbol) would survive conversion unchanged.
+                if !self.layouts[self.current].has_char(c) {
+                    self.partial = true;
+                }
                 self.word.push(c);
                 self.last = None;
                 None
@@ -212,19 +236,38 @@ impl Engine {
             Input::Backspace => self.on_backspace(),
             Input::Boundary(b) => self.on_boundary(b),
             Input::Reset => {
-                self.word.clear();
-                self.manual_word = false;
-                self.last = None;
+                self.forget_word();
+                self.partial = false;
+                None
+            }
+            Input::Shortcut => {
+                self.partial |= !self.word.is_empty();
+                self.forget_word();
+                None
+            }
+            Input::UnknownChar => {
+                self.forget_word();
+                self.partial = true;
                 None
             }
             Input::LayoutChanged(id) => {
                 if let Some(i) = self.layouts.iter().position(|l| l.id() == id) {
+                    // The rest of this word comes in another layout.
+                    if i != self.current && !self.word.is_empty() {
+                        self.partial = true;
+                    }
                     self.current = i;
                 }
                 None
             }
             Input::ConvertLastWord => self.on_manual(),
         }
+    }
+
+    fn forget_word(&mut self) {
+        self.word.clear();
+        self.manual_word = false;
+        self.last = None;
     }
 
     /// Layouts paired with `index` in the settings.
@@ -246,8 +289,20 @@ impl Engine {
         if self.word.pop().is_some() {
             return None;
         }
-        let last = self.last.take()?;
-        let undo = last.undo?;
+        let Some(last) = self.last.take() else {
+            // Deleting text the engine never saw: whatever is typed next may
+            // join a word that is already on screen.
+            self.partial = true;
+            return None;
+        };
+        let Some(undo) = last.undo else {
+            // The boundary is gone and the cursor is back at the end of the
+            // last word: keep typing it.
+            self.word = last.text;
+            self.partial = last.partial;
+            self.manual_word = last.keep;
+            return None;
+        };
         let mut learned = None;
         if undo.learn && self.settings.learn_after_undos > 0 {
             let (_, word, _) = split_token(&undo.original);
@@ -263,11 +318,20 @@ impl Engine {
         let switch_to = (undo.layout_before != self.current)
             .then(|| self.layouts[undo.layout_before].id().to_string());
         self.current = undo.layout_before;
+        let insert = format!("{}{}", undo.original, last.boundary);
+        // The original is back on screen; another Backspace returns into it.
+        self.last = Some(LastWord {
+            text: undo.original,
+            boundary: last.boundary,
+            undo: None,
+            partial: last.partial,
+            keep: true,
+        });
         Some(Action {
             kind: ActionKind::Undo,
             consume_key: true,
             delete: last.text.chars().count() + 1,
-            insert: format!("{}{}", undo.original, last.boundary),
+            insert,
             switch_to,
             caps_lock_off: false,
             learned_exception: learned,
@@ -277,11 +341,12 @@ impl Engine {
     fn on_boundary(&mut self, boundary: char) -> Option<Action> {
         let word = std::mem::take(&mut self.word);
         let manual = std::mem::take(&mut self.manual_word);
+        let partial = std::mem::take(&mut self.partial);
         self.last = None;
         if word.is_empty() {
             return None;
         }
-        let action = if manual {
+        let action = if manual || partial {
             None
         } else {
             self.snippet_action(&word, boundary)
@@ -305,6 +370,8 @@ impl Engine {
             text,
             boundary,
             undo,
+            partial,
+            keep: manual,
         });
         action
     }
@@ -397,6 +464,9 @@ impl Engine {
         let to = &self.layouts[partner];
         let switch_to = Some(to.id().to_string());
         let action = if !self.word.is_empty() {
+            if self.partial {
+                return None;
+            }
             let converted = convert(&self.word, from, to);
             let delete = self.word.chars().count();
             self.word = converted.clone();
@@ -411,12 +481,13 @@ impl Engine {
                 learned_exception: None,
             }
         } else {
-            let last = self.last.as_mut()?;
+            let last = self.last.as_mut().filter(|l| !l.partial)?;
             let converted = convert(&last.text, from, to);
             let delete = last.text.chars().count() + 1;
             let insert = format!("{converted}{}", last.boundary);
             last.text = converted;
             last.undo = None;
+            last.keep = true;
             Action {
                 kind: ActionKind::Manual,
                 consume_key: true,
@@ -666,5 +737,109 @@ mod tests {
         assert!(type_text(&mut e, "Ghbdsn ").is_empty());
         e.remove_exception("ghbdsn");
         assert_eq!(type_text(&mut e, "Ghbdsn ").len(), 1);
+    }
+
+    // Klavko converts a whole word or nothing: never only its end.
+
+    #[test]
+    fn backspace_into_the_last_word_keeps_typing_it() {
+        let mut e = engine();
+        // "ghb", an accidental space, Backspace, then the rest of the word.
+        assert!(type_text(&mut e, "ghb ").is_empty());
+        assert_eq!(e.handle(Input::Backspace), None);
+        let a = type_text(&mut e, "dsn ").pop().unwrap();
+        assert_eq!((a.delete, a.insert.as_str()), (6, "привіт "));
+    }
+
+    #[test]
+    fn backspace_into_the_last_word_and_fixing_it() {
+        let mut e = engine();
+        // A typo with a digit: not converted, so Backspace is not an undo.
+        assert!(type_text(&mut e, "ghbds1 ").is_empty());
+        e.handle(Input::Backspace);
+        e.handle(Input::Backspace);
+        let a = type_text(&mut e, "n ").pop().unwrap();
+        assert_eq!((a.delete, a.insert.as_str()), (6, "привіт "));
+    }
+
+    #[test]
+    fn backspace_into_unknown_text_leaves_the_word_alone() {
+        let mut e = engine();
+        // After a click the engine does not know what is before the cursor.
+        e.handle(Input::Reset);
+        e.handle(Input::Backspace);
+        assert!(type_text(&mut e, "dsn ").is_empty());
+        // The next word is known from its start again.
+        assert_eq!(type_text(&mut e, "ghbdsn ").len(), 1);
+    }
+
+    #[test]
+    fn a_shortcut_in_the_middle_of_a_word_leaves_it_alone() {
+        let mut e = engine();
+        type_text(&mut e, "ghb");
+        e.handle(Input::Shortcut);
+        assert!(type_text(&mut e, "dsn ").is_empty());
+        assert_eq!(e.handle(Input::ConvertLastWord), None);
+        assert_eq!(type_text(&mut e, "ghbdsn ").len(), 1);
+    }
+
+    #[test]
+    fn a_shortcut_between_words_changes_nothing() {
+        let mut e = engine();
+        type_text(&mut e, "ok ");
+        e.handle(Input::Shortcut);
+        assert_eq!(type_text(&mut e, "ghbdsn ").len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_character_keeps_its_word_as_typed() {
+        let mut e = engine();
+        e.handle(Input::UnknownChar);
+        assert!(type_text(&mut e, "fyjr ").is_empty());
+        type_text(&mut e, "ghb");
+        e.handle(Input::UnknownChar);
+        assert!(type_text(&mut e, "dsn ").is_empty());
+    }
+
+    #[test]
+    fn a_character_the_layout_cannot_type_keeps_the_word() {
+        let mut e = engine();
+        assert!(type_text(&mut e, "ghbdéсn ").is_empty());
+        assert_eq!(type_text(&mut e, "ghbdsn ").len(), 1);
+    }
+
+    #[test]
+    fn hotkey_on_a_partial_word_does_nothing() {
+        let mut e = engine();
+        type_text(&mut e, "ghb");
+        e.handle(Input::Shortcut);
+        type_text(&mut e, "dsn");
+        assert_eq!(e.handle(Input::ConvertLastWord), None);
+        assert_eq!(e.current_layout(), "us");
+    }
+
+    #[test]
+    fn layout_change_in_the_middle_of_a_word_leaves_it_alone() {
+        let mut e = engine();
+        type_text(&mut e, "ghb");
+        e.handle(Input::LayoutChanged("uk".into()));
+        assert!(type_text(&mut e, "віт ").is_empty());
+        // Telling the engine about the layout it already uses is not a change.
+        type_text(&mut e, "ghb");
+        e.handle(Input::LayoutChanged("uk".into()));
+        assert!(e.handle(Input::Boundary(' ')).is_none());
+    }
+
+    #[test]
+    fn undone_word_is_not_converted_again_after_backspace() {
+        let mut e = engine();
+        type_text(&mut e, "ghbdsn ");
+        assert_eq!(e.handle(Input::Backspace).unwrap().kind, ActionKind::Undo);
+        // Backspace removes the space; the user is back in "ghbdsn".
+        assert_eq!(e.handle(Input::Backspace), None);
+        assert!(e.handle(Input::Boundary(' ')).is_none());
+        // The hotkey still converts it on request.
+        let a = e.handle(Input::ConvertLastWord).unwrap();
+        assert_eq!((a.delete, a.insert.as_str()), (7, "привіт "));
     }
 }

@@ -1,4 +1,5 @@
-// Draws the Klavko app icon and writes macos/Resources/AppIcon.icns.
+// Draws the Klavko app icon and writes macos/Resources/AppIcon.icns and
+// windows/klavko.ico.
 // Usage: swift scripts/make-icon.swift   (needs only Command Line Tools)
 //
 // The icon is a keycap showing the same physical key in two layouts:
@@ -13,7 +14,9 @@ func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
         alpha: alpha)
 }
 
-func drawIcon(size: Int) -> NSBitmapImageRep {
+// zoom > 1 enlarges the drawing around the centre: Windows icons fill more of
+// their square than macOS ones, which keep Apple's margin.
+func drawIcon(size: Int, zoom: CGFloat = 1) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -22,6 +25,14 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = CGFloat(size) / 1024  // design grid is 1024×1024
+    if zoom != 1 {
+        let t = NSAffineTransform()
+        let c = CGFloat(size) / 2
+        t.translateX(by: c, yBy: c)
+        t.scale(by: zoom)
+        t.translateX(by: -c, yBy: -c)
+        t.concat()
+    }
 
     // Background tile (Apple's grid: 824×824 at (100,100), radius ≈ 185).
     let tile = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
@@ -72,6 +83,56 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     return rep
 }
 
+// Windows icon entry: a 32-bit DIB (XOR image twice the height, bottom-up BGRA
+// with straight alpha, then a 1-bit AND mask) — the format every Windows API
+// reads. 256×256 goes in as PNG, as Windows expects.
+func dib(_ rep: NSBitmapImageRep) -> Data {
+    let w = rep.pixelsWide, h = rep.pixelsHigh
+    var d = Data()
+    func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    let maskRow = ((w + 31) / 32) * 4
+    u32(40); u32(UInt32(w)); u32(UInt32(h * 2)); u16(1); u16(32); u32(0)
+    u32(UInt32(w * h * 4 + maskRow * h)); u32(0); u32(0); u32(0); u32(0)
+    let px = rep.bitmapData!, row = rep.bytesPerRow
+    var mask = [UInt8](repeating: 0, count: maskRow * h)
+    for y in (0..<h).reversed() {
+        let out = h - 1 - y
+        for x in 0..<w {
+            let p = px + y * row + x * 4
+            let a = Int(p[3])
+            func straight(_ c: UInt8) -> UInt8 {
+                a == 0 ? 0 : UInt8(min(255, (Int(c) * 255 + a / 2) / a))
+            }
+            d.append(contentsOf: [straight(p[2]), straight(p[1]), straight(p[0]), UInt8(a)])
+            if a == 0 { mask[out * maskRow + x / 8] |= 0x80 >> UInt8(x % 8) }
+        }
+    }
+    d.append(contentsOf: mask)
+    return d
+}
+
+func writeIco(to url: URL) throws {
+    let sizes = [16, 20, 24, 32, 40, 48, 64, 256]
+    let images = sizes.map { size -> Data in
+        let rep = drawIcon(size: size, zoom: 1.16)
+        return size == 256 ? rep.representation(using: .png, properties: [:])! : dib(rep)
+    }
+    var d = Data()
+    func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    u16(0); u16(1); u16(UInt16(sizes.count))
+    var offset = 6 + 16 * sizes.count
+    for (size, image) in zip(sizes, images) {
+        let side = UInt8(size == 256 ? 0 : size)
+        d.append(contentsOf: [side, side, 0, 0])
+        u16(1); u16(32); u32(UInt32(image.count)); u32(UInt32(offset))
+        offset += image.count
+    }
+    images.forEach { d.append($0) }
+    try d.write(to: url)
+}
+
 let root = URL(fileURLWithPath: CommandLine.arguments[0])
     .deletingLastPathComponent().deletingLastPathComponent()
 let iconset = FileManager.default.temporaryDirectory
@@ -96,3 +157,7 @@ p.waitUntilExit()
 try? FileManager.default.removeItem(at: iconset)
 guard p.terminationStatus == 0 else { fatalError("iconutil failed") }
 print("Wrote \(out.path)")
+
+let ico = root.appendingPathComponent("windows/klavko.ico")
+try writeIco(to: ico)
+print("Wrote \(ico.path)")

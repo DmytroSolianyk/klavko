@@ -20,6 +20,20 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// The app icon linked in by `build.rs` (null in test binaries, which have none).
+pub fn app_icon() -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::LoadIconW;
+    // SAFETY: an integer resource id is a valid MAKEINTRESOURCE pointer;
+    // shared icons from LoadIconW need no cleanup.
+    unsafe {
+        LoadIconW(
+            GetModuleHandleW(std::ptr::null()),
+            usize::from(crate::resources::ICON_ID) as *const u16,
+        )
+    }
+}
+
 /// Lets a GUI-subsystem build print to the console it was started from.
 pub fn attach_console() {
     use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};

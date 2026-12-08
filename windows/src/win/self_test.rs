@@ -9,6 +9,7 @@ use super::layouts::{self, Loaded};
 use crate::config::Config;
 use crate::hotkeys::{Hotkey, HotkeyAction, HotkeyMatcher, Modifier};
 use crate::output::{steps, Step};
+use crate::resources::{ICON_ID, RT_GROUP_ICON, RT_VERSION};
 
 struct Checks {
     failures: usize,
@@ -118,12 +119,33 @@ pub fn run() -> ExitCode {
         Config::default_path().is_some_and(|p| p.ends_with("Klavko\\config.json")),
     );
 
+    t.expect(
+        "icon resource",
+        has_resource(RT_GROUP_ICON, ICON_ID) && !super::app_icon().is_null(),
+    );
+    t.expect("version resource", has_resource(RT_VERSION, 1));
+
     if t.failures == 0 {
         println!("self-test passed");
         ExitCode::SUCCESS
     } else {
         println!("self-test FAILED: {}", t.failures);
         ExitCode::FAILURE
+    }
+}
+
+/// Whether `klavko.exe` carries the resource that `build.rs` linked in.
+fn has_resource(kind: u16, id: u16) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{FindResourceW, GetModuleHandleW};
+    // SAFETY: integer resource ids are valid MAKEINTRESOURCE pointers.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        !FindResourceW(
+            module,
+            usize::from(id) as *const u16,
+            usize::from(kind) as *const u16,
+        )
+        .is_null()
     }
 }
 

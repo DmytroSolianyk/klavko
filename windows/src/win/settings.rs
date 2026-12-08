@@ -755,6 +755,7 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
             lpszClassName: class.as_ptr(),
             hbrBackground: (COLOR_BTNFACE + 1) as usize as HBRUSH,
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hIcon: super::app_icon(),
             ..std::mem::zeroed()
         };
         RegisterClassW(&wc);

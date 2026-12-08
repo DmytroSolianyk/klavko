@@ -10,6 +10,7 @@ pub mod controller;
 pub mod feedback;
 pub mod hotkeys;
 pub mod output;
+pub mod resources;
 pub mod scancodes;
 pub mod settings_model;
 pub mod tools;

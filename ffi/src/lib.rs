@@ -383,9 +383,21 @@ impl KlavkoEngine {
         self.handle(core::Input::Backspace)
     }
 
-    /// Mouse click, arrows, app switch, Cmd/Ctrl shortcut: forget the word.
+    /// Mouse click, arrows, app switch: forget the word.
     pub fn reset(&self) {
         self.handle(core::Input::Reset);
+    }
+
+    /// A Cmd/Ctrl shortcut: forget the word; if one was being typed, the rest
+    /// of it is left alone.
+    pub fn shortcut(&self) {
+        self.handle(core::Input::Shortcut);
+    }
+
+    /// A character typed with Option (or one the layout tables do not know):
+    /// its word is left alone.
+    pub fn unknown_char(&self) {
+        self.handle(core::Input::UnknownChar);
     }
 
     pub fn layout_changed(&self, id: String) {

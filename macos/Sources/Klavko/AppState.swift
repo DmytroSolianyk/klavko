@@ -252,21 +252,28 @@ final class AppState: ObservableObject {
             engine.reset()
             return false
         }
-        // Shortcuts and Option characters are not typing.
-        if !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty {
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        // Arrows, Home/End (also with Cmd or Option): the cursor moves.
+        if VK.navigation.contains(keyCode) {
             engine.reset()
             return false
         }
-        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        // Shortcuts and Option characters are not typing. Neither is converted,
+        // and the word they interrupt is left alone: whole word or nothing.
+        if !event.flags.intersection([.maskCommand, .maskControl]).isEmpty {
+            engine.shortcut()
+            return false
+        }
+        if event.flags.contains(.maskAlternate) {
+            engine.unknownChar()
+            return false
+        }
         let action: EngineAction?
         switch keyCode {
         case VK.delete: action = engine.backspace()
         case VK.space: action = engine.boundary(ch: " ")
         case VK.returnKey, VK.keypadEnter: action = engine.boundary(ch: "\n")
         case VK.tab: action = engine.boundary(ch: "\t")
-        case _ where VK.navigation.contains(keyCode):
-            engine.reset()
-            return false
         default:
             var length = 0
             var chars = [UniChar](repeating: 0, count: 8)

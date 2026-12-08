@@ -31,6 +31,10 @@ pub mod cmd {
     pub const TRANSLITERATE_CLIPBOARD: usize = 8;
     /// Copy history item `n` back to the clipboard: `COPY_ITEM + n`.
     pub const COPY_ITEM: usize = 100;
+    pub const SOUNDS: usize = 9;
+    pub const INDICATOR: usize = 10;
+    pub const AUTOSTART: usize = 11;
+    pub const SETTINGS: usize = 12;
 }
 
 /// What the menu shows.
@@ -40,6 +44,9 @@ pub struct MenuState {
     pub paused: bool,
     pub keep_history: bool,
     pub history: Vec<String>,
+    pub play_sounds: bool,
+    pub show_indicator: bool,
+    pub autostart: bool,
 }
 
 /// Short label for a language: `EN`, `UA`, `RU`.
@@ -152,6 +159,8 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&state.title).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_STRING, cmd::SETTINGS, wide("Settings…").as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(
             menu,
             MF_STRING | check(state.auto_convert),
@@ -165,6 +174,25 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
             wide("Pause").as_ptr(),
         );
         AppendMenuW(menu, MF_POPUP, clip as usize, wide("Clipboard").as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(
+            menu,
+            MF_STRING | check(state.play_sounds),
+            cmd::SOUNDS,
+            wide("Play Sounds").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | check(state.show_indicator),
+            cmd::INDICATOR,
+            wide("Show Layout Next to Text Cursor").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | check(state.autostart),
+            cmd::AUTOSTART,
+            wide("Start with Windows").as_ptr(),
+        );
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(
             menu,

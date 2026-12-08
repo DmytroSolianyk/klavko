@@ -123,6 +123,11 @@ impl Controller {
     pub fn set_config(&mut self, config: Config) {
         self.engine
             .set_settings(config.engine_settings(&ids(&self.layouts)));
+        for word in &self.config.exceptions {
+            if !config.exceptions.contains(word) {
+                self.engine.remove_exception(word);
+            }
+        }
         for word in &config.exceptions {
             self.engine.add_exception(word);
         }
@@ -298,7 +303,8 @@ fn ids(layouts: &[Layout]) -> Vec<(String, klavko_core::Lang)> {
 }
 
 /// Key name for chords (`KeyV`, `Space`, …).
-fn key_code(class: KeyClass) -> String {
+/// W3C code of a key for hotkeys (`KeyV`, `Space`); empty for other keys.
+pub fn key_code(class: KeyClass) -> String {
     match class {
         KeyClass::Char(k) => k.code().to_string(),
         KeyClass::Boundary(' ') => "Space".into(),
@@ -495,6 +501,11 @@ mod tests {
         s.c = Controller::new(layouts, config);
         s.type_keys(&GHBDSN);
         assert_eq!(s.space(), Outcome::default());
+
+        // Removed in the settings: converted again.
+        s.c.set_config(Config::default());
+        s.type_keys(&GHBDSN);
+        assert_ne!(s.space(), Outcome::default());
     }
 
     #[test]

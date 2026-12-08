@@ -1,14 +1,18 @@
 //! Everything that calls Windows. Built only on Windows.
 
 pub mod app;
+pub mod autostart;
 pub mod clipboard;
 pub mod e2e;
 pub mod focus;
+pub mod indicator;
 pub mod layouts;
 pub mod popup;
 pub mod selection;
 pub mod self_test;
 pub mod send;
+pub mod settings;
+pub mod sound;
 pub mod tray;
 
 /// A NUL-terminated UTF-16 string for Windows APIs.

@@ -7,9 +7,11 @@
 pub mod clips;
 pub mod config;
 pub mod controller;
+pub mod feedback;
 pub mod hotkeys;
 pub mod output;
 pub mod scancodes;
+pub mod settings_model;
 pub mod tools;
 pub mod vk;
 

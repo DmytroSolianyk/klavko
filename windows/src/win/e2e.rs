@@ -16,15 +16,16 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, VK_MENU,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-    PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
-    SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, FindWindowW, GetForegroundWindow, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::layouts::{self, Loaded};
-use super::{app, clipboard, wide};
+use super::{app, autostart, clipboard, settings, wide};
 use crate::config::Config;
+use crate::hotkeys::{Hotkey, HotkeyAction, Modifier};
 
 unsafe extern "system" fn test_window_proc(
     hwnd: HWND,
@@ -125,6 +126,36 @@ struct Results {
     menu_kept: String,
     menu_history: String,
     menu_clipboard: String,
+    settings_opened: bool,
+    settings_reopened: bool,
+}
+
+/// Opens the settings window through the app, runs `during` with it, then
+/// closes it. `false` if it did not show up.
+fn settings_window(app_window: Handle, during: impl FnOnce(Handle)) -> bool {
+    // SAFETY: posting to the app window; plain window queries.
+    unsafe {
+        PostMessageW(app_window.hwnd(), app::WM_OPEN_SETTINGS, 0, 0);
+        for _ in 0..50 {
+            thread::sleep(Duration::from_millis(100));
+            let w = FindWindowW(std::ptr::null(), wide("Klavko Settings").as_ptr());
+            if !w.is_null() && IsWindowVisible(w) != 0 {
+                thread::sleep(Duration::from_millis(300));
+                during(Handle(w as usize));
+                PostMessageW(w, WM_CLOSE, 0, 0);
+                thread::sleep(Duration::from_millis(500));
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Clicks a control of the settings window (as its `WM_COMMAND`).
+fn click(window: Handle, id: i32) {
+    // SAFETY: posting to a window of this process.
+    unsafe { PostMessageW(window.hwnd(), WM_COMMAND, id as usize, 0) };
+    thread::sleep(Duration::from_millis(300));
 }
 
 pub fn run() -> ExitCode {
@@ -227,6 +258,7 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
+    let app_handle = Handle(app_window as usize);
     let typist = thread::spawn(move || {
         thread::sleep(Duration::from_millis(800));
         // g h b d s n Space
@@ -292,6 +324,27 @@ pub fn run() -> ExitCode {
         let menu_history = text(edit);
         let menu_clipboard = clipboard::text(owner).unwrap_or_default();
 
+        // Settings window: turn sounds off, record Ctrl+Alt+K for
+        // transliteration with real keys, close it and open it again.
+        let settings_opened = settings_window(app_handle, |w| {
+            click(w, settings::id::SOUNDS);
+            let translit = HotkeyAction::ALL
+                .iter()
+                .position(|a| *a == HotkeyAction::Transliterate)
+                .unwrap_or(0);
+            click(w, settings::id::HOTKEY + translit as i32);
+            keys(&[
+                (CTRL, true),
+                (ALT, true),
+                (0x25, true), // K
+                (0x25, false),
+                (ALT, false),
+                (CTRL, false),
+            ]);
+            thread::sleep(Duration::from_millis(500));
+        });
+        let settings_reopened = settings_opened && settings_window(app_handle, |_| {});
+
         // SAFETY: posting to a window owned by the test thread.
         unsafe { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0) };
         Results {
@@ -306,11 +359,15 @@ pub fn run() -> ExitCode {
             menu_kept,
             menu_history,
             menu_clipboard,
+            settings_opened,
+            settings_reopened,
         }
     });
 
     app::message_loop();
     drop(hooks);
+    let feedback = app::feedback();
+    let config = app::config();
     app::stop();
     let Ok(r) = typist.join() else {
         println!("FAIL typing thread");
@@ -360,6 +417,49 @@ pub fn run() -> ExitCode {
         "…and puts it on the clipboard",
         r.menu_clipboard == "keep me",
         &r.menu_clipboard,
+    );
+    expect(
+        "layout indicator shown",
+        feedback.indicator >= 1,
+        &feedback.indicator.to_string(),
+    );
+    expect(
+        "sounds played",
+        feedback.sounds >= 3,
+        &feedback.sounds.to_string(),
+    );
+    expect(
+        "settings window opens",
+        r.settings_opened,
+        &r.settings_opened.to_string(),
+    );
+    expect(
+        "…and opens again after closing",
+        r.settings_reopened,
+        &r.settings_reopened.to_string(),
+    );
+    expect(
+        "settings: sounds turned off",
+        !config.play_sounds,
+        &config.play_sounds.to_string(),
+    );
+    let translit = config.hotkey(HotkeyAction::Transliterate);
+    expect(
+        "settings: hotkey recorded with the keyboard",
+        translit == Hotkey::chord(&[Modifier::Ctrl, Modifier::Alt], "KeyK"),
+        &translit.display(),
+    );
+    // Start with Windows: on and off again, leaving it as it was.
+    let was = autostart::enabled();
+    autostart::set(true);
+    let on = autostart::enabled();
+    autostart::set(false);
+    let off = !autostart::enabled();
+    autostart::set(was);
+    expect(
+        "Start with Windows on and off",
+        on && off,
+        &format!("{on}/{off}"),
     );
     // Keep the layouts loaded until here.
     drop((us, uk));

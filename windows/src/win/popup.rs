@@ -14,31 +14,40 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::wide;
 use crate::clips::Entry;
 
-/// Where to show a menu for the focused text field: just under the text
-/// cursor, or at the mouse when the app has no system caret (many browsers and
-/// modern apps draw their own).
+/// Bottom-left corner of the text cursor of `window`'s thread, on screen.
+/// `None` when the app has no system caret (many browsers and modern apps
+/// draw their own).
 // `HWND` is an opaque handle that is never dereferenced here.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn menu_point(window: HWND) -> POINT {
+pub fn caret_point(window: HWND) -> Option<POINT> {
     // SAFETY: plain queries with properly sized structs.
     unsafe {
         let thread = GetWindowThreadProcessId(window, std::ptr::null_mut());
         let mut info: GUITHREADINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-        if GetGUIThreadInfo(thread, &mut info) != 0 && !info.hwndCaret.is_null() {
-            let r = info.rcCaret;
-            let mut pt = POINT {
-                x: r.left,
-                y: r.bottom,
-            };
-            if r.bottom > r.top && ClientToScreen(info.hwndCaret, &mut pt) != 0 {
-                return pt;
-            }
+        if GetGUIThreadInfo(thread, &mut info) == 0 || info.hwndCaret.is_null() {
+            return None;
         }
-        let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        pt
+        let r = info.rcCaret;
+        let mut pt = POINT {
+            x: r.left,
+            y: r.bottom,
+        };
+        (r.bottom > r.top && ClientToScreen(info.hwndCaret, &mut pt) != 0).then_some(pt)
     }
+}
+
+pub fn cursor_point() -> POINT {
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY: plain query.
+    unsafe { GetCursorPos(&mut pt) };
+    pt
+}
+
+/// Where to show a menu for the focused text field: just under the text
+/// cursor, or at the mouse.
+pub fn menu_point(window: HWND) -> POINT {
+    caret_point(window).unwrap_or_else(cursor_point)
 }
 
 /// The focused control of `window`'s thread (e.g. the text box), if any.

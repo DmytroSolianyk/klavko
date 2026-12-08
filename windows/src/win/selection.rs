@@ -72,7 +72,8 @@ fn open_url(url: &str) {
     }
 }
 
-/// Runs a selection hotkey; posts `done_message` to `notify` when finished.
+/// Runs a selection hotkey; posts `done_message` to `notify` when finished,
+/// with `wparam` 1 if the selection was replaced.
 pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32) {
     let notify = notify as usize;
     thread::spawn(move || {
@@ -80,6 +81,7 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
         // message loop, so apps that message the owner (e.g. on copy) never wait.
         let owner = notify as HWND;
         trace(&format!("tool {action:?}: start"));
+        let mut replaced = false;
         wait_for_modifiers_up();
         trace(&format!("focus: {}", super::focus::focused_class()));
         let saved = clipboard::snapshot(owner);
@@ -99,6 +101,7 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
             Some(text) => match transform(action, &text, &engine) {
                 Some(r) if clipboard::set_text(owner, &r.text, true) => {
                     trace("pasting");
+                    replaced = true;
                     send::shortcut_ctrl(0x56); // V
                     if let Some(id) = &r.layout {
                         send::switch_layout(id);
@@ -121,7 +124,7 @@ pub fn run(action: HotkeyAction, engine: Engine, notify: HWND, done_message: u32
         trace("done");
         // SAFETY: posting to the app window is always allowed.
         unsafe {
-            PostMessageW(owner, done_message, 0, 0);
+            PostMessageW(owner, done_message, usize::from(replaced), 0);
         }
     });
 }

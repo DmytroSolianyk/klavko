@@ -8,6 +8,7 @@ pub mod focus;
 pub mod indicator;
 pub mod layouts;
 pub mod popup;
+pub mod screenshot;
 pub mod selection;
 pub mod self_test;
 pub mod send;
@@ -31,6 +32,43 @@ pub fn app_icon() -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
             GetModuleHandleW(std::ptr::null()),
             usize::from(crate::resources::ICON_ID) as *const u16,
         )
+    }
+}
+
+/// While alive, windows this thread creates are per-monitor DPI aware: Windows
+/// does not stretch them as bitmaps, so text stays sharp at 125–200 % scaling.
+/// The rest of Klavko (hooks, caret positions, the layout indicator) stays
+/// DPI-unaware, so its coordinates keep working as before.
+pub struct DpiAware(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+
+impl DpiAware {
+    pub fn enter() -> Self {
+        use windows_sys::Win32::UI::HiDpi::{
+            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        // SAFETY: changes only this thread's DPI context; restored on drop.
+        // Returns null on Windows before 10 1703, then nothing changes.
+        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+
+impl Drop for DpiAware {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: restores the context saved in `enter`.
+            unsafe { windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+}
+
+/// The DPI of `hwnd`'s monitor (96 for DPI-unaware windows).
+// `HWND`s are opaque handles that are never dereferenced here.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn dpi_of(hwnd: windows_sys::Win32::Foundation::HWND) -> u32 {
+    // SAFETY: plain query.
+    match unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } {
+        0 => crate::ui::BASE_DPI,
+        dpi => dpi,
     }
 }
 

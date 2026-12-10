@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::wide;
+use crate::ui;
 
 /// Menu command ids.
 pub mod cmd {
@@ -201,6 +202,8 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
             wide("Open Settings Folder").as_ptr(),
         );
         AppendMenuW(menu, MF_STRING, cmd::QUIT, wide("Quit Klavko").as_ptr());
+        // A DPI-aware menu is drawn at the monitor's scale, not stretched.
+        let _dpi_aware = super::DpiAware::enter();
         let mut pt = std::mem::zeroed();
         GetCursorPos(&mut pt);
         // Required so the menu closes when the user clicks elsewhere.
@@ -232,12 +235,20 @@ impl Drop for Tray {
     }
 }
 
+/// The tray icon size in pixels at the real DPI (e.g. 24 or 32 px at 150 or
+/// 200 %), so the icon is not drawn at 16 px and stretched by Windows.
+pub fn icon_size() -> i32 {
+    let _dpi_aware = super::DpiAware::enter();
+    // SAFETY: plain query.
+    unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16)
+}
+
 /// Draws a small rounded tile with the language code.
-fn draw_icon(text: &str, paused: bool) -> HICON {
+pub fn draw_icon(text: &str, paused: bool) -> HICON {
     // SAFETY: GDI objects are created, selected and released in order; the
     // pixel buffer belongs to the DIB section and is `size * size` pixels.
     unsafe {
-        let size = GetSystemMetrics(SM_CXSMICON).max(16);
+        let size = icon_size();
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader = BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -292,17 +303,19 @@ fn draw_icon(text: &str, paused: bool) -> HICON {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
 
-        // GDI text clears the alpha byte: make the text opaque white, then cut the corners.
-        let radius = size as f32 / 5.0;
+        // GDI text clears the alpha byte: set alpha from the rounded tile's
+        // coverage, so the corners are smooth.
+        let radius = size as f32 / 4.5;
         for y in 0..size {
             for x in 0..size {
                 let p = &mut pixels[(y * size + x) as usize];
-                if *p >> 24 == 0 {
-                    *p = 0xFF00_0000 | (*p & 0x00FF_FFFF);
-                }
-                if outside_rounded(x as f32 + 0.5, y as f32 + 0.5, size as f32, radius) {
-                    *p = 0;
-                }
+                let cover = ui::coverage(x as u32, y as u32, size as u32, radius);
+                let alpha = (cover * 255.0).round() as u32;
+                *p = if alpha == 0 {
+                    0
+                } else {
+                    (alpha << 24) | (*p & 0x00FF_FFFF)
+                };
             }
         }
 
@@ -323,11 +336,4 @@ fn draw_icon(text: &str, paused: bool) -> HICON {
         DeleteDC(dc);
         icon
     }
-}
-
-fn outside_rounded(x: f32, y: f32, size: f32, r: f32) -> bool {
-    let cx = x.clamp(r, size - r);
-    let cy = y.clamp(r, size - r);
-    let (dx, dy) = (x - cx, y - cy);
-    dx * dx + dy * dy > r * r
 }

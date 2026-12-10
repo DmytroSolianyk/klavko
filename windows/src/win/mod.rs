@@ -17,6 +17,7 @@ pub mod settings_draw;
 pub mod sound;
 pub mod theme;
 pub mod tray;
+pub mod updates;
 
 /// A NUL-terminated UTF-16 string for Windows APIs.
 pub fn wide(s: &str) -> Vec<u16> {

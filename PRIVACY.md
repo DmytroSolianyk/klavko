@@ -1,6 +1,6 @@
 # Privacy Policy — Klavko
 
-_Last updated: 2026-12-07_
+_Last updated: 2026-12-10_
 
 Klavko is a keyboard layout switcher. To detect words typed in the wrong layout it must
 observe your keystrokes. This document states exactly what happens with that data.
@@ -27,9 +27,14 @@ observe your keystrokes. This document states exactly what happens with that dat
   stored locally in `~/Library/Application Support/Klavko/` on macOS and in `%APPDATA%\Klavko\`
   on Windows. Delete this folder to remove them. *Start with Windows* adds one value, `Klavko`,
   under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; turning it off removes it.
-- **Network**: Klavko makes no network connections. No analytics, telemetry, crash reporting,
-  advertising or update checks. The only exception is the "search / translate selection" hotkeys: they open
-  your default browser with the selected text, and only when you ask for it.
+- **Network**: Klavko makes no network connections on its own. No analytics, telemetry, crash
+  reporting, advertising or automatic update checks. Two things happen only when you ask:
+  - **Check for Updates** (in the menu and in Settings): one HTTPS request to the public GitHub API,
+    `api.github.com/repos/DmytroSolianyk/klavko/releases`, to read the latest version number. GitHub
+    sees your IP address and the app name and version (`Klavko/X.Y.Z`); nothing else is sent. If a
+    newer version exists, Klavko offers to open its download page; it never downloads or installs
+    anything itself.
+  - The "search / translate selection" hotkeys open your default browser with the selected text.
 - **Third parties**: none. No data is shared with anyone.
 
 ## Permissions
@@ -64,4 +69,4 @@ Klavko не збирає, не зберігає, не передає і не п�
 обробляються лише в пам'яті й тільки для поточного слова, на диск вони не записуються. Поля паролів
 застосунок ігнорує. Історія буфера обміну (останні 20 скопійованих текстів) зберігається тільки
 в пам'яті, без паролів із менеджерів паролів, і вимикається в меню Clipboard → Keep History.
-Налаштування лежать локально: на macOS у `~/Library/Application Support/Klavko/`, на Windows у `%APPDATA%\Klavko\`. Мережевих з'єднань, аналітики й телеметрії немає.
+Налаштування лежать локально: на macOS у `~/Library/Application Support/Klavko/`, на Windows у `%APPDATA%\Klavko\`. Аналітики, телеметрії й автоматичних мережевих запитів немає. Лише коли ти сам натискаєш «Check for Updates», Klavko робить один запит до публічного API GitHub, щоб дізнатися номер останньої версії (GitHub бачить IP і назву застосунку з версією), і пропонує відкрити сторінку завантаження — сам нічого не завантажує й не встановлює.

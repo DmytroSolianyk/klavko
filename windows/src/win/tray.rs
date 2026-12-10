@@ -36,6 +36,7 @@ pub mod cmd {
     pub const INDICATOR: usize = 10;
     pub const AUTOSTART: usize = 11;
     pub const SETTINGS: usize = 12;
+    pub const CHECK_UPDATES: usize = 13;
 }
 
 /// What the menu shows.
@@ -201,6 +202,19 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
             cmd::OPEN_FOLDER,
             wide("Open Settings Folder").as_ptr(),
         );
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            cmd::CHECK_UPDATES,
+            wide("Check for Updates…").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | MF_GRAYED,
+            0,
+            wide(&format!("Version {}", crate::updates::CURRENT)).as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, cmd::QUIT, wide("Quit Klavko").as_ptr());
         // A DPI-aware menu is drawn at the monitor's scale, not stretched,
         // in the system's light or dark theme.

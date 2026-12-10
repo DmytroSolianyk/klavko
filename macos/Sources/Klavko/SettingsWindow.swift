@@ -90,6 +90,14 @@ private struct GeneralTab: View {
                 Toggle("Launch at login", isOn: Binding(get: { login.enabled }, set: { login.set($0) }))
                 if let error = login.error { Text(error).font(.caption).foregroundStyle(.red) }
             }
+            Section {
+                LabeledContent("Version") {
+                    HStack {
+                        Text(appVersion).textSelection(.enabled)
+                        Button("Check for Updates…") { Updates.check() }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
     }

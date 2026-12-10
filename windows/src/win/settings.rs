@@ -124,6 +124,8 @@ pub mod id {
     pub const INDICATOR: i32 = 108;
     pub const CLIPBOARD: i32 = 109;
     pub const AUTOSTART: i32 = 110;
+    pub const VERSION: i32 = 111;
+    pub const CHECK_UPDATES: i32 = 112;
     pub const PAIRS_NOTE: i32 = 200;
     pub const DEFAULT_PAIRS: i32 = 201;
     /// Pair checkboxes: `PAIR + n`.
@@ -414,6 +416,14 @@ impl State {
             id::CLIPBOARD,
         );
         self.check(0, "Start with Windows", (x, 324, w, 22), id::AUTOSTART);
+        let version = format!("Klavko {}", crate::updates::CURRENT);
+        self.label(0, &version, (x, 386, 200, 20), id::VERSION);
+        self.button(
+            0,
+            "Check for Updates…",
+            (x + w - 160, 380, 160, 28),
+            id::CHECK_UPDATES,
+        );
 
         // Languages: the pair checkboxes are made in `refresh`.
         self.label(1, "Convert between:", (x, 50, w, 20), 0);
@@ -648,6 +658,10 @@ impl State {
         } else {
             id
         };
+        if id == id::CHECK_UPDATES {
+            super::updates::check();
+            return;
+        }
         let shared = self.shared.clone();
         let mut s = lock(&shared);
         let before = s.config.clone();

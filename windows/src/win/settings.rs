@@ -16,31 +16,38 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use klavko_core::Lang;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontW, DeleteObject, ANTIALIASED_QUALITY, COLOR_BTNFACE, FW_NORMAL, HBRUSH, HFONT,
+    CreateFontIndirectW, CreateFontW, DeleteObject, RedrawWindow, CLEARTYPE_QUALITY, FW_NORMAL,
+    HDC, HFONT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, INITCOMMONCONTROLSEX, NMHDR,
-    TCIF_TEXT, TCITEMW, TCM_GETCURSEL, TCM_INSERTITEMW, TCN_SELCHANGE, WC_TABCONTROLW,
+    InitCommonControlsEx, DRAWITEMSTRUCT, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, NMCUSTOMDRAW,
+    NMHDR, NM_CUSTOMDRAW,
 };
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetDlgItem,
     GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, LoadCursorW, PostMessageW,
-    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, BM_SETCHECK,
-    BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-    CB_SETCURSEL, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN,
-    IDC_ARROW, IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
-    LB_RESETCONTENT, MSG, SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-    WM_NOTIFY, WM_SETFONT, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS,
-    WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
-    WS_VSCROLL,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow,
+    BM_SETCHECK, BS_AUTOCHECKBOX, BS_OWNERDRAW, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST,
+    CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_WANTRETURN, IDC_ARROW, IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_NOTIFY, WM_SETFONT, WM_SETTINGCHANGE, WNDCLASSW,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_VSCROLL,
 };
 
-use super::wide;
+use super::settings_draw as draw;
+use super::theme::{self, Kind};
+use super::{dpi_of, wide, DpiAware};
 use crate::config::{possible_pairs, Config};
 use crate::hotkeys::HotkeyAction;
 use crate::settings_model as model;
+use crate::ui::{scale, scale_rect};
 
 /// An installed layout, for the Languages tab.
 #[derive(Debug, Clone)]
@@ -79,6 +86,8 @@ static WINDOW: AtomicUsize = AtomicUsize::new(0);
 
 /// Asks the window to show the shared state again.
 const WM_REFRESH: u32 = WM_APP + 1;
+/// The system switched between light and dark (or `--e2e` forced one).
+pub const WM_RETHEME: u32 = WM_APP + 2;
 
 /// The settings window, if open.
 pub fn window() -> HWND {
@@ -103,7 +112,8 @@ pub fn dialog_message(msg: &MSG) -> bool {
 
 /// Control ids (public for the end-to-end test).
 pub mod id {
-    pub const TABS: i32 = 100;
+    /// Tab buttons: `TAB` + index.
+    pub const TAB: i32 = 150;
     pub const AUTO_CONVERT: i32 = 101;
     pub const SENSITIVITY: i32 = 102;
     pub const SENSITIVITY_HINT: i32 = 103;
@@ -114,6 +124,8 @@ pub mod id {
     pub const INDICATOR: i32 = 108;
     pub const CLIPBOARD: i32 = 109;
     pub const AUTOSTART: i32 = 110;
+    pub const VERSION: i32 = 111;
+    pub const CHECK_UPDATES: i32 = 112;
     pub const PAIRS_NOTE: i32 = 200;
     pub const DEFAULT_PAIRS: i32 = 201;
     /// Pair checkboxes: `PAIR + n`.
@@ -139,6 +151,10 @@ pub mod id {
 
 const TAB_NAMES: [&str; 5] = ["General", "Languages", "Hotkeys", "Snippets", "Exceptions"];
 const HOTKEYS_TAB: usize = 2;
+/// Controls shown on every tab (the tab bar).
+const ALWAYS: usize = usize::MAX;
+/// The line under the tab bar (96-DPI units).
+const TAB_LINE_Y: i32 = 44;
 const WIDTH: i32 = 580;
 const HEIGHT: i32 = 450;
 
@@ -150,9 +166,16 @@ struct State {
     notify: HWND,
     changed: u32,
     font: HFONT,
-    tabs: HWND,
+    /// DPI of the window's monitor; layouts are designed at 96.
+    dpi: u32,
+    tab_buttons: Vec<HWND>,
+    /// Every control with how it is themed (light or dark).
+    kinds: Vec<(HWND, Kind)>,
     /// Every control with its tab.
     controls: Vec<(usize, HWND)>,
+    /// Every control with its rectangle at 96 DPI, to lay it out again when
+    /// the window moves to a monitor with another scale.
+    rects: Vec<(HWND, Rect)>,
     tab: usize,
     /// The pairs the pair checkboxes stand for.
     pairs: Vec<(String, String)>,
@@ -203,6 +226,7 @@ impl State {
         r: Rect,
         id: i32,
     ) -> HWND {
+        let (x, y, w, h) = scale_rect(r, self.dpi);
         // SAFETY: a child of our window; strings outlive the call.
         let hwnd = unsafe {
             CreateWindowExW(
@@ -210,10 +234,10 @@ impl State {
                 wide(class).as_ptr(),
                 wide(text).as_ptr(),
                 WS_CHILD | style,
-                r.0,
-                r.1,
-                r.2,
-                r.3,
+                x,
+                y,
+                w,
+                h,
                 self.hwnd,
                 id as usize as _,
                 GetModuleHandleW(std::ptr::null()),
@@ -221,8 +245,52 @@ impl State {
             )
         };
         send(hwnd, WM_SETFONT, self.font as usize, 1);
+        let kind = match class {
+            "EDIT" | "COMBOBOX" => Kind::Field,
+            "BUTTON" if style & BS_OWNERDRAW as u32 == BS_OWNERDRAW as u32 => Kind::Own,
+            "BUTTON" | "LISTBOX" => Kind::Explorer,
+            _ => Kind::Own,
+        };
+        theme::control(hwnd, kind, draw::palette().dark);
+        self.kinds.push((hwnd, kind));
         self.controls.push((tab, hwnd));
+        self.rects.push((hwnd, r));
         hwnd
+    }
+
+    /// Repaints everything in the light or dark palette.
+    fn apply_theme(&mut self, dark: bool) {
+        draw::set(dark);
+        theme::title_bar(self.hwnd, dark);
+        for &(hwnd, kind) in &self.kinds {
+            theme::control(hwnd, kind, dark);
+        }
+        // SAFETY: our own window.
+        unsafe {
+            RedrawWindow(
+                self.hwnd,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+            );
+        }
+    }
+
+    /// Lays the window out again for `dpi` (moved to another monitor).
+    fn rescale(&mut self, dpi: u32) {
+        if dpi == self.dpi {
+            return;
+        }
+        self.dpi = dpi;
+        let old = std::mem::replace(&mut self.font, make_font(dpi));
+        for &(hwnd, r) in &self.rects {
+            let (x, y, w, h) = scale_rect(r, dpi);
+            // SAFETY: our own controls.
+            unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER) };
+            send(hwnd, WM_SETFONT, self.font as usize, 1);
+        }
+        // SAFETY: no control uses the old font any more.
+        unsafe { DeleteObject(old) };
     }
 
     fn label(&mut self, tab: usize, text: &str, r: Rect, id: i32) -> HWND {
@@ -277,32 +345,21 @@ impl State {
     }
 
     fn build(&mut self) {
-        // SAFETY: a child of our window; the item text outlives each call.
-        unsafe {
-            self.tabs = CreateWindowExW(
+        // Tab bar: owner-drawn buttons (text with an accent underline).
+        let mut tx = 12;
+        for (i, name) in TAB_NAMES.iter().enumerate() {
+            let width = 8 * name.chars().count() as i32 + 24;
+            let b = self.add(
+                ALWAYS,
+                "BUTTON",
+                name,
+                BS_OWNERDRAW as u32 | WS_TABSTOP,
                 0,
-                WC_TABCONTROLW,
-                std::ptr::null(),
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
-                10,
-                10,
-                WIDTH - 20,
-                28,
-                self.hwnd,
-                id::TABS as usize as _,
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
+                (tx, 8, width, 34),
+                id::TAB + i as i32,
             );
-            send(self.tabs, WM_SETFONT, self.font as usize, 1);
-            for (i, name) in TAB_NAMES.iter().enumerate() {
-                let mut text = wide(name);
-                let item = TCITEMW {
-                    mask: TCIF_TEXT,
-                    pszText: text.as_mut_ptr(),
-                    ..std::mem::zeroed()
-                };
-                send(self.tabs, TCM_INSERTITEMW, i, &item as *const _ as isize);
-            }
+            self.tab_buttons.push(b);
+            tx += width;
         }
         let (x, w) = (20, WIDTH - 40);
 
@@ -359,6 +416,14 @@ impl State {
             id::CLIPBOARD,
         );
         self.check(0, "Start with Windows", (x, 324, w, 22), id::AUTOSTART);
+        let version = format!("Klavko {}", crate::updates::CURRENT);
+        self.label(0, &version, (x, 386, 200, 20), id::VERSION);
+        self.button(
+            0,
+            "Check for Updates…",
+            (x + w - 160, 380, 160, 28),
+            id::CHECK_UPDATES,
+        );
 
         // Languages: the pair checkboxes are made in `refresh`.
         self.label(1, "Convert between:", (x, 50, w, 20), 0);
@@ -429,9 +494,12 @@ impl State {
 
     fn show_tab(&mut self, tab: usize) {
         self.tab = tab;
+        draw::set_tab(tab);
+        draw::redraw(&self.tab_buttons);
         for &(t, hwnd) in &self.controls {
+            let shown = t == tab || t == ALWAYS;
             // SAFETY: our own controls.
-            unsafe { ShowWindow(hwnd, if t == tab { SW_SHOW } else { SW_HIDE }) };
+            unsafe { ShowWindow(hwnd, if shown { SW_SHOW } else { SW_HIDE }) };
         }
         if tab != HOTKEYS_TAB {
             lock(&self.shared).recording = None;
@@ -480,6 +548,8 @@ impl State {
         if possible != self.pairs {
             for b in std::mem::take(&mut self.pair_boxes) {
                 self.controls.retain(|&(_, h)| h != b);
+                self.rects.retain(|&(h, _)| h != b);
+                self.kinds.retain(|&(h, _)| h != b);
                 // SAFETY: our own control.
                 unsafe { DestroyWindow(b) };
             }
@@ -575,6 +645,11 @@ impl State {
 
     /// A click or a choice in control `id`.
     fn command(&mut self, id: i32, code: u32) {
+        if (id::TAB..id::TAB + TAB_NAMES.len() as i32).contains(&id) {
+            self.show_tab((id - id::TAB) as usize);
+            self.refresh();
+            return;
+        }
         let id = if id == IDOK {
             match self.default_button() {
                 Some(button) => button,
@@ -583,6 +658,10 @@ impl State {
         } else {
             id
         };
+        if id == id::CHECK_UPDATES {
+            super::updates::check();
+            return;
+        }
         let shared = self.shared.clone();
         let mut s = lock(&shared);
         let before = s.config.clone();
@@ -683,10 +762,92 @@ impl State {
     }
 }
 
+/// The system message font (Segoe UI 9 pt) at `dpi`, with ClearType.
+fn make_font(dpi: u32) -> HFONT {
+    // SAFETY: the struct is sized for the call; plain GDI object creation.
+    unsafe {
+        let mut m: NONCLIENTMETRICSW = std::mem::zeroed();
+        m.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
+        let ok = SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS,
+            m.cbSize,
+            &mut m as *mut _ as *mut _,
+            0,
+            dpi,
+        );
+        if ok != 0 {
+            m.lfMessageFont.lfQuality = CLEARTYPE_QUALITY;
+            return CreateFontIndirectW(&m.lfMessageFont);
+        }
+        CreateFontW(
+            crate::ui::font_height(9, dpi),
+            0,
+            0,
+            0,
+            FW_NORMAL as i32,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            wide("Segoe UI").as_ptr(),
+        )
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Painting in the light or dark palette (see `settings_draw`).
+    let painted = match msg {
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => draw::label_colors(wparam as HDC),
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => draw::field_colors(wparam as HDC),
+        WM_ERASEBKGND => draw::erase(hwnd, wparam as HDC, TAB_LINE_Y).then_some(1),
+        WM_DRAWITEM => {
+            let d = &*(lparam as *const DRAWITEMSTRUCT);
+            let tab = d.CtlID as i32 - id::TAB;
+            (0..TAB_NAMES.len() as i32).contains(&tab).then(|| {
+                draw::draw_tab(d, tab as usize);
+                1
+            })
+        }
+        WM_NOTIFY if (*(lparam as *const NMHDR)).code == NM_CUSTOMDRAW => {
+            Some(draw::custom_draw(&*(lparam as *const NMCUSTOMDRAW)))
+        }
+        WM_SETTINGCHANGE if theme::is_theme_change(lparam) => {
+            PostMessageW(hwnd, WM_RETHEME, 0, 0);
+            None
+        }
+        _ => None,
+    };
+    if let Some(result) = painted {
+        return result;
+    }
+    if msg == WM_DPICHANGED {
+        // Moved to a monitor with another scale: Windows suggests the new size.
+        let dpi = (wparam & 0xFFFF) as u32;
+        STATE.with(|cell| {
+            if let Some(state) = cell.try_borrow_mut().ok().as_mut().and_then(|s| s.as_mut()) {
+                state.rescale(dpi);
+            }
+        });
+        let r = &*(lparam as *const RECT);
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        return 0;
+    }
     if msg == WM_DESTROY {
         // Never borrowed here: `DestroyWindow` is only called outside the borrow.
         let state = STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.take()));
+        draw::clear();
         if let Some(state) = state {
             DeleteObject(state.font);
             lock(&state.shared).recording = None;
@@ -705,15 +866,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         let state = guard.as_mut()?;
         match msg {
             WM_COMMAND => state.command((wparam & 0xFFFF) as i32, (wparam >> 16) as u32),
-            WM_NOTIFY => {
-                let hdr = &*(lparam as *const NMHDR);
-                if hdr.idFrom == id::TABS as usize && hdr.code == TCN_SELCHANGE {
-                    let tab = send(state.tabs, TCM_GETCURSEL, 0, 0).max(0) as usize;
-                    state.show_tab(tab);
-                    state.refresh();
-                }
-            }
             WM_REFRESH => state.refresh(),
+            WM_RETHEME => state.apply_theme(theme::dark()),
             _ => return None,
         }
         Some(())
@@ -739,12 +893,15 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
         refresh();
         return;
     }
+    // The window and its controls are made DPI aware, so they are drawn at the
+    // monitor's scale instead of being stretched (blurry text).
+    let _dpi_aware = DpiAware::enter();
     // SAFETY: window creation with a static class name and window procedure;
     // the strings outlive the calls.
     let hwnd = unsafe {
         let icc = INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_TAB_CLASSES | ICC_STANDARD_CLASSES,
+            dwICC: ICC_STANDARD_CLASSES,
         };
         InitCommonControlsEx(&icc);
         let module = GetModuleHandleW(std::ptr::null());
@@ -753,7 +910,7 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
             lpfnWndProc: Some(proc),
             hInstance: module,
             lpszClassName: class.as_ptr(),
-            hbrBackground: (COLOR_BTNFACE + 1) as usize as HBRUSH,
+            // Painted in WM_ERASEBKGND, in the light or dark palette.
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
             hIcon: super::app_icon(),
             ..std::mem::zeroed()
@@ -767,7 +924,7 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
             bottom: HEIGHT,
         };
         AdjustWindowRectEx(&mut rect, style, 0, 0);
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
             wide("Klavko Settings").as_ptr(),
@@ -780,46 +937,56 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
             std::ptr::null_mut(),
             module,
             std::ptr::null(),
-        )
+        );
+        // Now that the monitor is known, size the window for its DPI.
+        let dpi = dpi_of(hwnd);
+        if !hwnd.is_null() && dpi != crate::ui::BASE_DPI {
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: scale(WIDTH, dpi),
+                bottom: scale(HEIGHT, dpi),
+            };
+            AdjustWindowRectExForDpi(&mut rect, style, 0, 0, dpi);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        hwnd
     };
     if hwnd.is_null() {
         super::trace("settings: could not create the window");
         return;
     }
-    // SAFETY: plain GDI object creation; deleted with the window.
-    let font = unsafe {
-        CreateFontW(
-            -12,
-            0,
-            0,
-            0,
-            FW_NORMAL as i32,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            ANTIALIASED_QUALITY as u32,
-            0,
-            wide("Segoe UI").as_ptr(),
-        )
-    };
+    let dpi = dpi_of(hwnd);
+    let font = make_font(dpi);
     let mut state = State {
         hwnd,
         shared: shared.clone(),
         notify,
         changed,
         font,
-        tabs: std::ptr::null_mut(),
+        dpi,
+        tab_buttons: Vec::new(),
+        kinds: Vec::new(),
         controls: Vec::new(),
+        rects: Vec::new(),
         tab: 0,
         pairs: Vec::new(),
         pair_boxes: Vec::new(),
         snippet_keys: Vec::new(),
         words: Vec::new(),
     };
+    let dark = theme::dark();
+    draw::set(dark);
     state.build();
+    state.apply_theme(dark);
     state.show_tab(0);
     state.refresh();
     STATE.with(|s| *s.borrow_mut() = Some(state));

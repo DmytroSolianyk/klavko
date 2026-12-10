@@ -10,6 +10,7 @@ pub mod engine;
 pub mod keys;
 pub mod layout;
 pub mod translit;
+pub mod updates;
 
 pub use case::{
     change_case, cycle_case, fix_inverted_caps, fix_two_initial_caps, next_case, CaseMode,

@@ -1,7 +1,7 @@
 # Klavko
 
 **Typed in the wrong keyboard layout? Klavko fixes it.**
-A free, open-source keyboard layout switcher for macOS (Windows coming later).
+A free, open-source keyboard layout switcher for macOS, with an experimental Windows build.
 You type `ghbdsn`, Klavko turns it into `привіт` and switches the layout for you.
 
 [🇺🇦 Українською](#українською) · [Releases](https://github.com/DmytroSolianyk/klavko/releases) · [Privacy](PRIVACY.md) · [License: MIT](LICENSE)
@@ -52,7 +52,7 @@ Menu bar → *Settings…* (⌘,):
 
 Klavko has to see your keystrokes to do its job, so privacy is a hard requirement:
 **everything runs locally, nothing is sent anywhere, no typed text is ever written to disk.**
-The app makes no network connections at all. Details: [PRIVACY.md](PRIVACY.md).
+The app makes no network connections on its own: only *Check for Updates*, when you click it, asks GitHub for the latest version number. Details: [PRIVACY.md](PRIVACY.md).
 
 ## Install
 
@@ -69,6 +69,11 @@ Klavko then asks for two permissions in *System Settings → Privacy & Security*
 |---|---|
 | **Input Monitoring** | to see which keys you press |
 | **Accessibility** | to retype a corrected word and switch the layout |
+
+**Windows (experimental).** Download `Klavko-X.Y.Z-windows-x64.zip` (or `-arm64.zip`) from
+[Releases](https://github.com/DmytroSolianyk/klavko/releases), unzip it and run `klavko.exe`; it lives
+in the tray. The exe is not signed, so SmartScreen may warn: click **More info** → **Run anyway**.
+This build has passed automated tests only; `README.txt` in the zip has the details.
 
 Requirements: macOS 14 Sonoma or newer, Apple Silicon or Intel.
 
@@ -110,7 +115,7 @@ see [core/data/README.md](core/data/README.md).
 ## Українською
 
 **Набрали текст не в тій розкладці? Klavko це виправить.**
-Klavko — безкоштовний перемикач розкладки клавіатури з відкритим кодом. Спершу для macOS, згодом для Windows.
+Klavko — безкоштовний перемикач розкладки клавіатури з відкритим кодом. Для macOS, а також експериментальна збірка для Windows.
 Набираєш `ghbdsn`, а Klavko сам перетворює це на `привіт` і перемикає розкладку.
 
 > **Статус: рання розробка (0.x).** На macOS вже працюють автовиправлення, скасування через
@@ -132,7 +137,7 @@ Klavko — безкоштовний перемикач розкладки кла
 - іконка в menu bar, звуки, автозапуск, пауза.
 
 **Приватність.** Klavko бачить натискання клавіш, тому вся обробка відбувається тільки на твоєму Mac.
-Застосунок нічого не надсилає в мережу і не записує набраний текст на диск ([PRIVACY.md](PRIVACY.md)).
+Застосунок нічого не надсилає в мережу сам (лише «Check for Updates», коли ти його натиснеш, питає GitHub про номер останньої версії) і не записує набраний текст на диск ([PRIVACY.md](PRIVACY.md)).
 
 **Встановлення.** Завантаж `Klavko-X.Y.Z-macos.dmg` з [Releases](https://github.com/DmytroSolianyk/klavko/releases),
 відкрий його й перетягни `Klavko.app` на теку «Програми». Збірки не нотаризовані, тому під час першого запуску
@@ -140,6 +145,11 @@ macOS заблокує застосунок: натисни «Готово», в
 натисни «Усе одно відкрити». Потім дозволь Klavko доступ у *Системні параметри → Приватність і безпека*:
 «Моніторинг вводу» потрібен, щоб бачити натискання клавіш, а «Універсальний доступ» — щоб передрукувати слово
 й перемкнути розкладку.
+
+**Windows (експериментально).** Завантаж `Klavko-X.Y.Z-windows-x64.zip` (або `-arm64.zip`) з
+[Releases](https://github.com/DmytroSolianyk/klavko/releases), розпакуй і запусти `klavko.exe` — він живе в треї.
+Exe не підписаний, тож SmartScreen може попередити: «Докладніше» → «Усе одно запустити». Збірку перевірено
+лише автоматичними тестами; подробиці — у `README.txt` в архіві.
 
 Ліцензія коду: [MIT](LICENSE) © 2026 Dmytro Solianyk. Вбудовані словники (`core/data/`) створено
 на основі FrequencyWords / OpenSubtitles 2018, вони поширюються під ліцензією CC BY-SA 4.0.

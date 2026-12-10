@@ -476,6 +476,7 @@ impl App {
             }
             tray::cmd::AUTOSTART => autostart::set(!autostart::enabled()),
             tray::cmd::SETTINGS => self.open_settings(),
+            tray::cmd::CHECK_UPDATES => super::updates::check(),
             tray::cmd::FIX_CLIPBOARD | tray::cmd::TRANSLITERATE_CLIPBOARD => {
                 let choice = if cmd == tray::cmd::FIX_CLIPBOARD {
                     Choice::FixedLayout

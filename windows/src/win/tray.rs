@@ -1,11 +1,11 @@
 //! The notification-area icon: shows the current language and holds the menu.
 
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
-    DrawTextW, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FW_BOLD,
-    TRANSPARENT,
+    DrawTextW, GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+    FW_BOLD, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::wide;
+use crate::ui;
 
 /// Menu command ids.
 pub mod cmd {
@@ -35,6 +36,7 @@ pub mod cmd {
     pub const INDICATOR: usize = 10;
     pub const AUTOSTART: usize = 11;
     pub const SETTINGS: usize = 12;
+    pub const CHECK_UPDATES: usize = 13;
 }
 
 /// What the menu shows.
@@ -200,7 +202,24 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
             cmd::OPEN_FOLDER,
             wide("Open Settings Folder").as_ptr(),
         );
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            cmd::CHECK_UPDATES,
+            wide("Check for Updates…").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | MF_GRAYED,
+            0,
+            wide(&format!("Version {}", crate::updates::CURRENT)).as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, cmd::QUIT, wide("Quit Klavko").as_ptr());
+        // A DPI-aware menu is drawn at the monitor's scale, not stretched,
+        // in the system's light or dark theme.
+        let _dpi_aware = super::DpiAware::enter();
+        super::theme::prepare_menus(hwnd);
         let mut pt = std::mem::zeroed();
         GetCursorPos(&mut pt);
         // Required so the menu closes when the user clicks elsewhere.
@@ -232,12 +251,20 @@ impl Drop for Tray {
     }
 }
 
+/// The tray icon size in pixels at the real DPI (e.g. 24 or 32 px at 150 or
+/// 200 %), so the icon is not drawn at 16 px and stretched by Windows.
+pub fn icon_size() -> i32 {
+    let _dpi_aware = super::DpiAware::enter();
+    // SAFETY: plain query.
+    unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16)
+}
+
 /// Draws a small rounded tile with the language code.
-fn draw_icon(text: &str, paused: bool) -> HICON {
+pub fn draw_icon(text: &str, paused: bool) -> HICON {
     // SAFETY: GDI objects are created, selected and released in order; the
     // pixel buffer belongs to the DIB section and is `size * size` pixels.
     unsafe {
-        let size = GetSystemMetrics(SM_CXSMICON).max(16);
+        let size = icon_size();
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader = BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -258,22 +285,37 @@ fn draw_icon(text: &str, paused: bool) -> HICON {
         let bg: u32 = if paused { 0xFF80_8080 } else { 0xFF24_56D6 };
         pixels.fill(bg);
 
-        let font = CreateFontW(
-            -(size * 11 / 16),
-            0,
-            0,
-            0,
-            FW_BOLD as i32,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            ANTIALIASED_QUALITY as u32,
-            0,
-            wide("Segoe UI").as_ptr(),
-        );
+        // The largest bold font whose label fits with a margin on each side.
+        let label = wide(text);
+        let room = size - 2 * (size / 8).max(1);
+        let mut height = size * 11 / 16;
+        let font = loop {
+            let font = CreateFontW(
+                -height,
+                0,
+                0,
+                0,
+                FW_BOLD as i32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                ANTIALIASED_QUALITY as u32,
+                0,
+                wide("Segoe UI").as_ptr(),
+            );
+            let old = SelectObject(dc, font);
+            let mut extent: SIZE = std::mem::zeroed();
+            GetTextExtentPoint32W(dc, label.as_ptr(), label.len() as i32 - 1, &mut extent);
+            SelectObject(dc, old);
+            if extent.cx <= room || height <= 6 {
+                break font;
+            }
+            DeleteObject(font);
+            height -= 1;
+        };
         let old_font = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, 0x00FF_FFFF);
@@ -283,7 +325,6 @@ fn draw_icon(text: &str, paused: bool) -> HICON {
             right: size,
             bottom: size,
         };
-        let label = wide(text);
         DrawTextW(
             dc,
             label.as_ptr(),
@@ -292,17 +333,19 @@ fn draw_icon(text: &str, paused: bool) -> HICON {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
 
-        // GDI text clears the alpha byte: make the text opaque white, then cut the corners.
-        let radius = size as f32 / 5.0;
+        // GDI text clears the alpha byte: set alpha from the rounded tile's
+        // coverage, so the corners are smooth.
+        let radius = size as f32 / 4.5;
         for y in 0..size {
             for x in 0..size {
                 let p = &mut pixels[(y * size + x) as usize];
-                if *p >> 24 == 0 {
-                    *p = 0xFF00_0000 | (*p & 0x00FF_FFFF);
-                }
-                if outside_rounded(x as f32 + 0.5, y as f32 + 0.5, size as f32, radius) {
-                    *p = 0;
-                }
+                let cover = ui::coverage(x as u32, y as u32, size as u32, radius);
+                let alpha = (cover * 255.0).round() as u32;
+                *p = if alpha == 0 {
+                    0
+                } else {
+                    (alpha << 24) | (*p & 0x00FF_FFFF)
+                };
             }
         }
 
@@ -323,11 +366,4 @@ fn draw_icon(text: &str, paused: bool) -> HICON {
         DeleteDC(dc);
         icon
     }
-}
-
-fn outside_rounded(x: f32, y: f32, size: f32, r: f32) -> bool {
-    let cx = x.clamp(r, size - r);
-    let cy = y.clamp(r, size - r);
-    let (dx, dy) = (x - cx, y - cy);
-    dx * dx + dy * dy > r * r
 }

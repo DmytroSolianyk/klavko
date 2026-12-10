@@ -2,8 +2,8 @@
 # If the version in Cargo.toml has no tag yet: builds Klavko.app, creates the
 # tag vX.Y.Z on this commit and publishes a GitHub Release with a DMG and a zip
 # (universal: Apple Silicon + Intel, ad-hoc signed, not notarized).
-# The Windows zips (x64 and ARM64) are built too, but only kept as a workflow
-# artifact until the Windows build has been checked by hand.
+# Then the windows job builds the Windows zips (x64 and ARM64) and attaches them
+# to the same release, marked experimental in the notes.
 name: Release
 
 on:
@@ -58,8 +58,9 @@ jobs:
           V=${{ steps.v.outputs.version }}
           PRERELEASE=""
           [[ "$V" == 0.* || "$V" == *-* ]] && PRERELEASE="--prerelease"
+          NOTES="**Windows (experimental):** \`Klavko-$V-windows-x64.zip\` and \`Klavko-$V-windows-arm64.zip\` have passed automated tests only and have not been checked by hand yet. The exe is not signed, so SmartScreen may warn: \"More info\" → \"Run anyway\". See README.txt inside the zip."
           gh release create "v$V" "Klavko-$V-macos.dmg" "Klavko-$V-macos.zip" \
-            --target "$GITHUB_SHA" --title "Klavko $V" --generate-notes $PRERELEASE
+            --target "$GITHUB_SHA" --title "Klavko $V" --notes "$NOTES" --generate-notes $PRERELEASE
 
   windows:
     needs: release
@@ -70,6 +71,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
@@ -87,8 +90,7 @@ jobs:
             x64=target/release/klavko.exe \
             arm64=target/aarch64-pc-windows-msvc/release/klavko.exe
           ls -l dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Klavko-${{ needs.release.outputs.version }}-windows-experimental
-          path: dist/*.zip
-          retention-days: 90
+      - name: Attach zips to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ needs.release.outputs.version }}" dist/*.zip

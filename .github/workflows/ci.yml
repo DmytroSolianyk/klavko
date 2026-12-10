@@ -75,7 +75,15 @@ jobs:
           target/release/klavko.exe --self-test
           target/release/klavko.exe --diagnose
       - name: End-to-end (types ghbdsn into a real text box)
+        env:
+          KLAVKO_SCREENSHOTS: screenshots
         run: target/release/klavko.exe --e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: klavko-windows-screenshots
+          path: screenshots/
+          retention-days: 14
       - name: Package zips
         run: |
           scripts/package-windows.sh dist \

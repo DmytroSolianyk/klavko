@@ -1,11 +1,11 @@
 //! The notification-area icon: shows the current language and holds the menu.
 
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
-    DrawTextW, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FW_BOLD,
-    TRANSPARENT,
+    DrawTextW, GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+    FW_BOLD, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -202,8 +202,10 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> usize {
             wide("Open Settings Folder").as_ptr(),
         );
         AppendMenuW(menu, MF_STRING, cmd::QUIT, wide("Quit Klavko").as_ptr());
-        // A DPI-aware menu is drawn at the monitor's scale, not stretched.
+        // A DPI-aware menu is drawn at the monitor's scale, not stretched,
+        // in the system's light or dark theme.
         let _dpi_aware = super::DpiAware::enter();
+        super::theme::prepare_menus(hwnd);
         let mut pt = std::mem::zeroed();
         GetCursorPos(&mut pt);
         // Required so the menu closes when the user clicks elsewhere.
@@ -269,22 +271,37 @@ pub fn draw_icon(text: &str, paused: bool) -> HICON {
         let bg: u32 = if paused { 0xFF80_8080 } else { 0xFF24_56D6 };
         pixels.fill(bg);
 
-        let font = CreateFontW(
-            -(size * 11 / 16),
-            0,
-            0,
-            0,
-            FW_BOLD as i32,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            ANTIALIASED_QUALITY as u32,
-            0,
-            wide("Segoe UI").as_ptr(),
-        );
+        // The largest bold font whose label fits with a margin on each side.
+        let label = wide(text);
+        let room = size - 2 * (size / 8).max(1);
+        let mut height = size * 11 / 16;
+        let font = loop {
+            let font = CreateFontW(
+                -height,
+                0,
+                0,
+                0,
+                FW_BOLD as i32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                ANTIALIASED_QUALITY as u32,
+                0,
+                wide("Segoe UI").as_ptr(),
+            );
+            let old = SelectObject(dc, font);
+            let mut extent: SIZE = std::mem::zeroed();
+            GetTextExtentPoint32W(dc, label.as_ptr(), label.len() as i32 - 1, &mut extent);
+            SelectObject(dc, old);
+            if extent.cx <= room || height <= 6 {
+                break font;
+            }
+            DeleteObject(font);
+            height -= 1;
+        };
         let old_font = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, 0x00FF_FFFF);
@@ -294,7 +311,6 @@ pub fn draw_icon(text: &str, paused: bool) -> HICON {
             right: size,
             bottom: size,
         };
-        let label = wide(text);
         DrawTextW(
             dc,
             label.as_ptr(),

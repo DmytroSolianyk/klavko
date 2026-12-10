@@ -13,7 +13,9 @@ pub mod selection;
 pub mod self_test;
 pub mod send;
 pub mod settings;
+pub mod settings_draw;
 pub mod sound;
+pub mod theme;
 pub mod tray;
 
 /// A NUL-terminated UTF-16 string for Windows APIs.

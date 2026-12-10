@@ -16,13 +16,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use klavko_core::Lang;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, CreateFontW, DeleteObject, GetSysColor, GetSysColorBrush, SetBkColor,
-    CLEARTYPE_QUALITY, COLOR_WINDOW, COLOR_WINDOWTEXT, FW_NORMAL, HBRUSH, HDC, HFONT,
+    CreateFontIndirectW, CreateFontW, DeleteObject, RedrawWindow, CLEARTYPE_QUALITY, FW_NORMAL,
+    HDC, HFONT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, INITCOMMONCONTROLSEX, NMHDR,
-    TCIF_TEXT, TCITEMW, TCM_GETCURSEL, TCM_INSERTITEMW, TCN_SELCHANGE, WC_TABCONTROLW,
+    InitCommonControlsEx, DRAWITEMSTRUCT, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, NMCUSTOMDRAW,
+    NMHDR, NM_CUSTOMDRAW,
 };
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus};
@@ -30,16 +30,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetDlgItem,
     GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, LoadCursorW, PostMessageW,
     RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow,
-    BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING,
-    CB_GETCURSEL, CB_SETCURSEL, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_WANTRETURN, IDC_ARROW, IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING,
-    LB_GETCURSEL, LB_RESETCONTENT, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_NOTIFY, WM_SETFONT, WNDCLASSW,
-    WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    BM_SETCHECK, BS_AUTOCHECKBOX, BS_OWNERDRAW, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST,
+    CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_WANTRETURN, IDC_ARROW, IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_NOTIFY, WM_SETFONT, WM_SETTINGCHANGE, WNDCLASSW,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_VSCROLL,
 };
 
+use super::settings_draw as draw;
+use super::theme::{self, Kind};
 use super::{dpi_of, wide, DpiAware};
 use crate::config::{possible_pairs, Config};
 use crate::hotkeys::HotkeyAction;
@@ -83,6 +86,8 @@ static WINDOW: AtomicUsize = AtomicUsize::new(0);
 
 /// Asks the window to show the shared state again.
 const WM_REFRESH: u32 = WM_APP + 1;
+/// The system switched between light and dark (or `--e2e` forced one).
+pub const WM_RETHEME: u32 = WM_APP + 2;
 
 /// The settings window, if open.
 pub fn window() -> HWND {
@@ -107,7 +112,8 @@ pub fn dialog_message(msg: &MSG) -> bool {
 
 /// Control ids (public for the end-to-end test).
 pub mod id {
-    pub const TABS: i32 = 100;
+    /// Tab buttons: `TAB` + index.
+    pub const TAB: i32 = 150;
     pub const AUTO_CONVERT: i32 = 101;
     pub const SENSITIVITY: i32 = 102;
     pub const SENSITIVITY_HINT: i32 = 103;
@@ -143,6 +149,10 @@ pub mod id {
 
 const TAB_NAMES: [&str; 5] = ["General", "Languages", "Hotkeys", "Snippets", "Exceptions"];
 const HOTKEYS_TAB: usize = 2;
+/// Controls shown on every tab (the tab bar).
+const ALWAYS: usize = usize::MAX;
+/// The line under the tab bar (96-DPI units).
+const TAB_LINE_Y: i32 = 44;
 const WIDTH: i32 = 580;
 const HEIGHT: i32 = 450;
 
@@ -156,7 +166,9 @@ struct State {
     font: HFONT,
     /// DPI of the window's monitor; layouts are designed at 96.
     dpi: u32,
-    tabs: HWND,
+    tab_buttons: Vec<HWND>,
+    /// Every control with how it is themed (light or dark).
+    kinds: Vec<(HWND, Kind)>,
     /// Every control with its tab.
     controls: Vec<(usize, HWND)>,
     /// Every control with its rectangle at 96 DPI, to lay it out again when
@@ -231,9 +243,35 @@ impl State {
             )
         };
         send(hwnd, WM_SETFONT, self.font as usize, 1);
+        let kind = match class {
+            "EDIT" | "COMBOBOX" => Kind::Field,
+            "BUTTON" if style & BS_OWNERDRAW as u32 == BS_OWNERDRAW as u32 => Kind::Own,
+            "BUTTON" | "LISTBOX" => Kind::Explorer,
+            _ => Kind::Own,
+        };
+        theme::control(hwnd, kind, draw::palette().dark);
+        self.kinds.push((hwnd, kind));
         self.controls.push((tab, hwnd));
         self.rects.push((hwnd, r));
         hwnd
+    }
+
+    /// Repaints everything in the light or dark palette.
+    fn apply_theme(&mut self, dark: bool) {
+        draw::set(dark);
+        theme::title_bar(self.hwnd, dark);
+        for &(hwnd, kind) in &self.kinds {
+            theme::control(hwnd, kind, dark);
+        }
+        // SAFETY: our own window.
+        unsafe {
+            RedrawWindow(
+                self.hwnd,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+            );
+        }
     }
 
     /// Lays the window out again for `dpi` (moved to another monitor).
@@ -305,35 +343,21 @@ impl State {
     }
 
     fn build(&mut self) {
-        let tabs_rect = (10, 10, WIDTH - 20, 28);
-        let (tx, ty, tw, th) = scale_rect(tabs_rect, self.dpi);
-        // SAFETY: a child of our window; the item text outlives each call.
-        unsafe {
-            self.tabs = CreateWindowExW(
+        // Tab bar: owner-drawn buttons (text with an accent underline).
+        let mut tx = 12;
+        for (i, name) in TAB_NAMES.iter().enumerate() {
+            let width = 8 * name.chars().count() as i32 + 24;
+            let b = self.add(
+                ALWAYS,
+                "BUTTON",
+                name,
+                BS_OWNERDRAW as u32 | WS_TABSTOP,
                 0,
-                WC_TABCONTROLW,
-                std::ptr::null(),
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
-                tx,
-                ty,
-                tw,
-                th,
-                self.hwnd,
-                id::TABS as usize as _,
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
+                (tx, 8, width, 34),
+                id::TAB + i as i32,
             );
-            send(self.tabs, WM_SETFONT, self.font as usize, 1);
-            self.rects.push((self.tabs, tabs_rect));
-            for (i, name) in TAB_NAMES.iter().enumerate() {
-                let mut text = wide(name);
-                let item = TCITEMW {
-                    mask: TCIF_TEXT,
-                    pszText: text.as_mut_ptr(),
-                    ..std::mem::zeroed()
-                };
-                send(self.tabs, TCM_INSERTITEMW, i, &item as *const _ as isize);
-            }
+            self.tab_buttons.push(b);
+            tx += width;
         }
         let (x, w) = (20, WIDTH - 40);
 
@@ -460,9 +484,12 @@ impl State {
 
     fn show_tab(&mut self, tab: usize) {
         self.tab = tab;
+        draw::set_tab(tab);
+        draw::redraw(&self.tab_buttons);
         for &(t, hwnd) in &self.controls {
+            let shown = t == tab || t == ALWAYS;
             // SAFETY: our own controls.
-            unsafe { ShowWindow(hwnd, if t == tab { SW_SHOW } else { SW_HIDE }) };
+            unsafe { ShowWindow(hwnd, if shown { SW_SHOW } else { SW_HIDE }) };
         }
         if tab != HOTKEYS_TAB {
             lock(&self.shared).recording = None;
@@ -512,6 +539,7 @@ impl State {
             for b in std::mem::take(&mut self.pair_boxes) {
                 self.controls.retain(|&(_, h)| h != b);
                 self.rects.retain(|&(h, _)| h != b);
+                self.kinds.retain(|&(h, _)| h != b);
                 // SAFETY: our own control.
                 unsafe { DestroyWindow(b) };
             }
@@ -607,6 +635,11 @@ impl State {
 
     /// A click or a choice in control `id`.
     fn command(&mut self, id: i32, code: u32) {
+        if (id::TAB..id::TAB + TAB_NAMES.len() as i32).contains(&id) {
+            self.show_tab((id - id::TAB) as usize);
+            self.refresh();
+            return;
+        }
         let id = if id == IDOK {
             match self.default_button() {
                 Some(button) => button,
@@ -752,14 +785,30 @@ fn make_font(dpi: u32) -> HFONT {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // Labels and checkboxes on the window's white background.
-    if msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN {
-        SetBkColor(wparam as HDC, GetSysColor(COLOR_WINDOW));
-        windows_sys::Win32::Graphics::Gdi::SetTextColor(
-            wparam as HDC,
-            GetSysColor(COLOR_WINDOWTEXT),
-        );
-        return GetSysColorBrush(COLOR_WINDOW) as LRESULT;
+    // Painting in the light or dark palette (see `settings_draw`).
+    let painted = match msg {
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => draw::label_colors(wparam as HDC),
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => draw::field_colors(wparam as HDC),
+        WM_ERASEBKGND => draw::erase(hwnd, wparam as HDC, TAB_LINE_Y).then_some(1),
+        WM_DRAWITEM => {
+            let d = &*(lparam as *const DRAWITEMSTRUCT);
+            let tab = d.CtlID as i32 - id::TAB;
+            (0..TAB_NAMES.len() as i32).contains(&tab).then(|| {
+                draw::draw_tab(d, tab as usize);
+                1
+            })
+        }
+        WM_NOTIFY if (*(lparam as *const NMHDR)).code == NM_CUSTOMDRAW => {
+            Some(draw::custom_draw(&*(lparam as *const NMCUSTOMDRAW)))
+        }
+        WM_SETTINGCHANGE if theme::is_theme_change(lparam) => {
+            PostMessageW(hwnd, WM_RETHEME, 0, 0);
+            None
+        }
+        _ => None,
+    };
+    if let Some(result) = painted {
+        return result;
     }
     if msg == WM_DPICHANGED {
         // Moved to a monitor with another scale: Windows suggests the new size.
@@ -784,6 +833,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     if msg == WM_DESTROY {
         // Never borrowed here: `DestroyWindow` is only called outside the borrow.
         let state = STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.take()));
+        draw::clear();
         if let Some(state) = state {
             DeleteObject(state.font);
             lock(&state.shared).recording = None;
@@ -802,15 +852,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         let state = guard.as_mut()?;
         match msg {
             WM_COMMAND => state.command((wparam & 0xFFFF) as i32, (wparam >> 16) as u32),
-            WM_NOTIFY => {
-                let hdr = &*(lparam as *const NMHDR);
-                if hdr.idFrom == id::TABS as usize && hdr.code == TCN_SELCHANGE {
-                    let tab = send(state.tabs, TCM_GETCURSEL, 0, 0).max(0) as usize;
-                    state.show_tab(tab);
-                    state.refresh();
-                }
-            }
             WM_REFRESH => state.refresh(),
+            WM_RETHEME => state.apply_theme(theme::dark()),
             _ => return None,
         }
         Some(())
@@ -844,7 +887,7 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
     let hwnd = unsafe {
         let icc = INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_TAB_CLASSES | ICC_STANDARD_CLASSES,
+            dwICC: ICC_STANDARD_CLASSES,
         };
         InitCommonControlsEx(&icc);
         let module = GetModuleHandleW(std::ptr::null());
@@ -853,7 +896,7 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
             lpfnWndProc: Some(proc),
             hInstance: module,
             lpszClassName: class.as_ptr(),
-            hbrBackground: (COLOR_WINDOW + 1) as usize as HBRUSH,
+            // Painted in WM_ERASEBKGND, in the light or dark palette.
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
             hIcon: super::app_icon(),
             ..std::mem::zeroed()
@@ -916,7 +959,8 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
         changed,
         font,
         dpi,
-        tabs: std::ptr::null_mut(),
+        tab_buttons: Vec::new(),
+        kinds: Vec::new(),
         controls: Vec::new(),
         rects: Vec::new(),
         tab: 0,
@@ -925,7 +969,10 @@ pub fn show(shared: &Handle, notify: HWND, changed: u32) {
         snippet_keys: Vec::new(),
         words: Vec::new(),
     };
+    let dark = theme::dark();
+    draw::set(dark);
     state.build();
+    state.apply_theme(dark);
     state.show_tab(0);
     state.refresh();
     STATE.with(|s| *s.borrow_mut() = Some(state));

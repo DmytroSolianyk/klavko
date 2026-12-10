@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, FindWindowW, GetForegroundWindow, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW,
     SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_NOTIFY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::layouts::{self, Loaded};
@@ -129,6 +129,9 @@ struct Results {
     settings_opened: bool,
     settings_reopened: bool,
     settings_dpi_aware: bool,
+    /// Luminance of the settings background in the light and dark palettes.
+    settings_light: u32,
+    settings_dark: u32,
 }
 
 /// Opens the settings window through the app, runs `during` with it, then
@@ -165,50 +168,60 @@ fn dpi_aware(window: Handle) -> bool {
     }
 }
 
-/// With `KLAVKO_SCREENSHOTS` set to a folder, saves every settings tab and the
-/// tray icon there as `.bmp` (CI uploads them, to check the look).
-fn screenshots(window: Handle) {
-    use windows_sys::Win32::UI::Controls::{NMHDR, TCM_SETCURSEL, TCN_SELCHANGE};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetDlgItem};
+/// Switches the settings window to the light or dark palette and returns the
+/// luminance of its background. With `KLAVKO_SCREENSHOTS` set to a folder,
+/// also saves every tab there as `.bmp` (CI uploads them, to check the look).
+fn themed(window: Handle, dark: bool) -> u32 {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    let w = window.hwnd();
+    super::theme::force(Some(dark));
+    let dir = std::env::var_os("KLAVKO_SCREENSHOTS").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let theme = if dark { "dark" } else { "light" };
+    // SAFETY: messages to a window of this process; plain GDI reads.
+    unsafe {
+        SendMessageW(w, settings::WM_RETHEME, 0, 0);
+        for (i, name) in ["general", "languages", "hotkeys", "snippets", "exceptions"]
+            .iter()
+            .enumerate()
+        {
+            SendMessageW(w, WM_COMMAND, (settings::id::TAB + i as i32) as usize, 0);
+            thread::sleep(Duration::from_millis(400));
+            if let Some(dir) = &dir {
+                let path = dir.join(format!("settings-{theme}-{name}.bmp"));
+                super::screenshot::window(w, &path);
+            }
+        }
+        SendMessageW(w, WM_COMMAND, settings::id::TAB as usize, 0);
+        thread::sleep(Duration::from_millis(300));
+        // A point of plain background, below the last control of the General tab.
+        let dc = GetDC(w);
+        let color = GetPixel(dc, 5, 5);
+        ReleaseDC(w, dc);
+        crate::ui::luminance(color)
+    }
+}
+
+/// With `KLAVKO_SCREENSHOTS` set, saves the tray icon in a few states.
+fn tray_screenshots() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
     let Some(dir) = std::env::var_os("KLAVKO_SCREENSHOTS") else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
     let _ = std::fs::create_dir_all(&dir);
-    let w = window.hwnd();
-    // SAFETY: messages to a window of this process; the NMHDR outlives the
-    // synchronous `SendMessageW`.
-    unsafe {
-        let tabs = GetDlgItem(w, settings::id::TABS);
-        for (i, name) in ["general", "languages", "hotkeys", "snippets", "exceptions"]
-            .iter()
-            .enumerate()
-        {
-            SendMessageW(tabs, TCM_SETCURSEL, i, 0);
-            let hdr = NMHDR {
-                hwndFrom: tabs,
-                idFrom: settings::id::TABS as usize,
-                code: TCN_SELCHANGE,
-            };
-            SendMessageW(
-                w,
-                WM_NOTIFY,
-                settings::id::TABS as usize,
-                &hdr as *const _ as isize,
-            );
-            thread::sleep(Duration::from_millis(400));
-            super::screenshot::window(w, &dir.join(format!("settings-{name}.bmp")));
-        }
-        let size = super::tray::icon_size();
-        for (text, paused, name) in [
-            ("UA", false, "ua"),
-            ("EN", false, "en"),
-            ("RU", true, "paused"),
-        ] {
-            let icon = super::tray::draw_icon(text, paused);
-            super::screenshot::icon(icon, size, &dir.join(format!("tray-{name}.bmp")));
-            DestroyIcon(icon);
-        }
+    let size = super::tray::icon_size();
+    for (text, paused, name) in [
+        ("UA", false, "ua"),
+        ("EN", false, "en"),
+        ("RU", true, "paused"),
+    ] {
+        let icon = super::tray::draw_icon(text, paused);
+        super::screenshot::icon(icon, size, &dir.join(format!("tray-{name}.bmp")));
+        // SAFETY: the icon was created above.
+        unsafe { DestroyIcon(icon) };
     }
     println!("screenshots saved to {}", dir.display());
 }
@@ -406,10 +419,14 @@ pub fn run() -> ExitCode {
             thread::sleep(Duration::from_millis(500));
         });
         let mut settings_dpi_aware = false;
+        let (mut settings_light, mut settings_dark) = (0, 0);
         let settings_reopened = settings_opened
             && settings_window(app_handle, |w| {
                 settings_dpi_aware = dpi_aware(w);
-                screenshots(w);
+                settings_light = themed(w, false);
+                settings_dark = themed(w, true);
+                super::theme::force(None);
+                tray_screenshots();
             });
 
         // SAFETY: posting to a window owned by the test thread.
@@ -429,6 +446,8 @@ pub fn run() -> ExitCode {
             settings_opened,
             settings_reopened,
             settings_dpi_aware,
+            settings_light,
+            settings_dark,
         }
     });
 
@@ -510,6 +529,16 @@ pub fn run() -> ExitCode {
         "settings window is per-monitor DPI aware (sharp text)",
         r.settings_dpi_aware,
         &r.settings_dpi_aware.to_string(),
+    );
+    expect(
+        "settings window light palette",
+        r.settings_light > 192,
+        &r.settings_light.to_string(),
+    );
+    expect(
+        "settings window dark palette",
+        r.settings_dark < 64,
+        &r.settings_dark.to_string(),
     );
     expect(
         "settings: sounds turned off",

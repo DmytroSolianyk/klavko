@@ -1,5 +1,6 @@
-//! Pixel math for the Windows UI: scaling layouts by the monitor's DPI and
-//! anti-aliased rounded corners for the tray icon. Pure, tested on every OS.
+//! Pixel math and colours for the Windows UI: scaling layouts by the monitor's
+//! DPI, anti-aliased rounded corners for the tray icon, light and dark
+//! palettes. Pure, tested on every OS.
 
 /// The DPI that layouts are designed for (100 % scaling).
 pub const BASE_DPI: u32 = 96;
@@ -53,6 +54,75 @@ pub fn coverage(x: u32, y: u32, size: u32, radius: f32) -> f32 {
 /// Font height (negative: character height) for `points` at `dpi`.
 pub fn font_height(points: i32, dpi: u32) -> i32 {
     -scale(points * 4, dpi) / 3
+}
+
+/// A GDI `COLORREF` (0x00BBGGRR) from red, green and blue.
+pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    (b as u32) << 16 | (g as u32) << 8 | r as u32
+}
+
+/// Colours of the settings window, close to Windows 11's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub dark: bool,
+    /// Window background.
+    pub background: u32,
+    pub text: u32,
+    /// Secondary text: unselected tabs, disabled controls.
+    pub muted: u32,
+    /// Background of text boxes and lists.
+    pub field: u32,
+    /// The selected tab's underline.
+    pub accent: u32,
+    /// The line under the tabs.
+    pub separator: u32,
+}
+
+impl Palette {
+    pub const LIGHT: Palette = Palette {
+        dark: false,
+        background: rgb(0xFF, 0xFF, 0xFF),
+        text: rgb(0x1A, 0x1A, 0x1A),
+        muted: rgb(0x5F, 0x5F, 0x5F),
+        field: rgb(0xFF, 0xFF, 0xFF),
+        accent: rgb(0x00, 0x5F, 0xB8),
+        separator: rgb(0xE5, 0xE5, 0xE5),
+    };
+    pub const DARK: Palette = Palette {
+        dark: true,
+        background: rgb(0x20, 0x20, 0x20),
+        text: rgb(0xFF, 0xFF, 0xFF),
+        muted: rgb(0xA0, 0xA0, 0xA0),
+        field: rgb(0x2B, 0x2B, 0x2B),
+        accent: rgb(0x60, 0xCD, 0xFF),
+        separator: rgb(0x3A, 0x3A, 0x3A),
+    };
+
+    pub fn new(dark: bool) -> Self {
+        if dark {
+            Self::DARK
+        } else {
+            Self::LIGHT
+        }
+    }
+}
+
+/// Whether apps should be dark, from the registry value
+/// `HKCU\…\Themes\Personalize\AppsUseLightTheme` (absent: light).
+pub fn apps_dark(apps_use_light_theme: Option<u32>) -> bool {
+    apps_use_light_theme == Some(0)
+}
+
+/// Dark context menus need `SetPreferredAppMode` (uxtheme ordinal 135),
+/// which has that meaning from Windows 10 1903 (build 18362).
+pub fn dark_menus_supported(build: u32) -> bool {
+    build >= 18362
+}
+
+/// Relative luminance (0–255) of a `COLORREF`, to check contrast.
+pub fn luminance(c: u32) -> u32 {
+    let (r, g, b) = (c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
+    (r * 299 + g * 587 + b * 114) / 1000
 }
 
 /// A 32-bit `.bmp` file from top-down BGRA pixels (for CI screenshots).
@@ -118,5 +188,30 @@ mod tests {
         assert_eq!(i32::from_le_bytes(b[22..26].try_into().unwrap()), -1);
         assert_eq!(u16::from_le_bytes(b[28..30].try_into().unwrap()), 32);
         assert_eq!(&b[54..], &[1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn palettes_have_contrast() {
+        assert_eq!(rgb(0x12, 0x34, 0x56), 0x0056_3412);
+        for p in [Palette::LIGHT, Palette::DARK] {
+            let (bg, text) = (luminance(p.background), luminance(p.text));
+            assert!(bg.abs_diff(text) > 180, "{p:?}");
+            assert!(luminance(p.muted).abs_diff(bg) > 70, "{p:?}");
+            assert!(luminance(p.accent).abs_diff(bg) > 70, "{p:?}");
+        }
+        assert!(luminance(Palette::DARK.background) < 64);
+        assert!(luminance(Palette::LIGHT.background) > 192);
+        assert_eq!(Palette::new(true), Palette::DARK);
+        assert!(!Palette::new(false).dark);
+    }
+
+    #[test]
+    fn system_theme() {
+        assert!(apps_dark(Some(0)));
+        assert!(!apps_dark(Some(1)));
+        assert!(!apps_dark(None), "no value: Windows' default, light");
+        assert!(!dark_menus_supported(17763), "1809");
+        assert!(dark_menus_supported(18362), "1903");
+        assert!(dark_menus_supported(26100), "Windows 11 24H2");
     }
 }

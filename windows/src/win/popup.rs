@@ -165,6 +165,8 @@ pub fn show(hwnd: HWND, entries: &[Entry], at: POINT, previous: HWND) -> usize {
                 "other"
             }
         ));
+        // In the system's light or dark theme, like other context menus.
+        super::theme::prepare_menus(hwnd);
         let chosen = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN,

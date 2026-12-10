@@ -52,7 +52,7 @@ Menu bar → *Settings…* (⌘,):
 
 Klavko has to see your keystrokes to do its job, so privacy is a hard requirement:
 **everything runs locally, nothing is sent anywhere, no typed text is ever written to disk.**
-The app makes no network connections at all. Details: [PRIVACY.md](PRIVACY.md).
+The app makes no network connections on its own: only *Check for Updates*, when you click it, asks GitHub for the latest version number. Details: [PRIVACY.md](PRIVACY.md).
 
 ## Install
 
@@ -137,7 +137,7 @@ Klavko — безкоштовний перемикач розкладки кла
 - іконка в menu bar, звуки, автозапуск, пауза.
 
 **Приватність.** Klavko бачить натискання клавіш, тому вся обробка відбувається тільки на твоєму Mac.
-Застосунок нічого не надсилає в мережу і не записує набраний текст на диск ([PRIVACY.md](PRIVACY.md)).
+Застосунок нічого не надсилає в мережу сам (лише «Check for Updates», коли ти його натиснеш, питає GitHub про номер останньої версії) і не записує набраний текст на диск ([PRIVACY.md](PRIVACY.md)).
 
 **Встановлення.** Завантаж `Klavko-X.Y.Z-macos.dmg` з [Releases](https://github.com/DmytroSolianyk/klavko/releases),
 відкрий його й перетягни `Klavko.app` на теку «Програми». Збірки не нотаризовані, тому під час першого запуску

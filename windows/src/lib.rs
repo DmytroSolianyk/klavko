@@ -14,6 +14,7 @@ pub mod resources;
 pub mod scancodes;
 pub mod settings_model;
 pub mod tools;
+pub mod ui;
 pub mod vk;
 
 #[cfg(windows)]

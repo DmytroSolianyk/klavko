@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, FindWindowW, GetForegroundWindow, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW,
     SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, SW_SHOW, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WM_DESTROY, WM_NOTIFY, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::layouts::{self, Loaded};
@@ -128,6 +128,7 @@ struct Results {
     menu_clipboard: String,
     settings_opened: bool,
     settings_reopened: bool,
+    settings_dpi_aware: bool,
 }
 
 /// Opens the settings window through the app, runs `during` with it, then
@@ -149,6 +150,67 @@ fn settings_window(app_window: Handle, during: impl FnOnce(Handle)) -> bool {
         }
         false
     }
+}
+
+/// Whether the window is drawn at the monitor's DPI rather than stretched.
+fn dpi_aware(window: Handle) -> bool {
+    use windows_sys::Win32::UI::HiDpi::{
+        GetAwarenessFromDpiAwarenessContext, GetWindowDpiAwarenessContext,
+        DPI_AWARENESS_PER_MONITOR_AWARE,
+    };
+    // SAFETY: plain queries.
+    unsafe {
+        GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(window.hwnd()))
+            == DPI_AWARENESS_PER_MONITOR_AWARE
+    }
+}
+
+/// With `KLAVKO_SCREENSHOTS` set to a folder, saves every settings tab and the
+/// tray icon there as `.bmp` (CI uploads them, to check the look).
+fn screenshots(window: Handle) {
+    use windows_sys::Win32::UI::Controls::{NMHDR, TCM_SETCURSEL, TCN_SELCHANGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetDlgItem};
+    let Some(dir) = std::env::var_os("KLAVKO_SCREENSHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let w = window.hwnd();
+    // SAFETY: messages to a window of this process; the NMHDR outlives the
+    // synchronous `SendMessageW`.
+    unsafe {
+        let tabs = GetDlgItem(w, settings::id::TABS);
+        for (i, name) in ["general", "languages", "hotkeys", "snippets", "exceptions"]
+            .iter()
+            .enumerate()
+        {
+            SendMessageW(tabs, TCM_SETCURSEL, i, 0);
+            let hdr = NMHDR {
+                hwndFrom: tabs,
+                idFrom: settings::id::TABS as usize,
+                code: TCN_SELCHANGE,
+            };
+            SendMessageW(
+                w,
+                WM_NOTIFY,
+                settings::id::TABS as usize,
+                &hdr as *const _ as isize,
+            );
+            thread::sleep(Duration::from_millis(400));
+            super::screenshot::window(w, &dir.join(format!("settings-{name}.bmp")));
+        }
+        let size = super::tray::icon_size();
+        for (text, paused, name) in [
+            ("UA", false, "ua"),
+            ("EN", false, "en"),
+            ("RU", true, "paused"),
+        ] {
+            let icon = super::tray::draw_icon(text, paused);
+            super::screenshot::icon(icon, size, &dir.join(format!("tray-{name}.bmp")));
+            DestroyIcon(icon);
+        }
+    }
+    println!("screenshots saved to {}", dir.display());
 }
 
 /// Clicks a control of the settings window (as its `WM_COMMAND`).
@@ -343,7 +405,12 @@ pub fn run() -> ExitCode {
             ]);
             thread::sleep(Duration::from_millis(500));
         });
-        let settings_reopened = settings_opened && settings_window(app_handle, |_| {});
+        let mut settings_dpi_aware = false;
+        let settings_reopened = settings_opened
+            && settings_window(app_handle, |w| {
+                settings_dpi_aware = dpi_aware(w);
+                screenshots(w);
+            });
 
         // SAFETY: posting to a window owned by the test thread.
         unsafe { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0) };
@@ -361,6 +428,7 @@ pub fn run() -> ExitCode {
             menu_clipboard,
             settings_opened,
             settings_reopened,
+            settings_dpi_aware,
         }
     });
 
@@ -437,6 +505,11 @@ pub fn run() -> ExitCode {
         "…and opens again after closing",
         r.settings_reopened,
         &r.settings_reopened.to_string(),
+    );
+    expect(
+        "settings window is per-monitor DPI aware (sharp text)",
+        r.settings_dpi_aware,
+        &r.settings_dpi_aware.to_string(),
     );
     expect(
         "settings: sounds turned off",

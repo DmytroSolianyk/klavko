@@ -619,8 +619,7 @@ unsafe extern "system" fn window_proc(
                 current.is_some()
             ));
             let previous = GetForegroundWindow();
-            let at = popup::menu_point(previous);
-            let chosen = popup::show(hwnd, &entries, at, previous);
+            let chosen = popup::show(hwnd, &entries, previous);
             super::trace(&format!("clipboard menu: {chosen}"));
             with_app(|app| app.clipboard_chosen(chosen, current.as_deref()));
             0

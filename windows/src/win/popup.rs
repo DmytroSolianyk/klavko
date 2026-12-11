@@ -128,12 +128,12 @@ fn take_foreground(hwnd: HWND) {
     }
 }
 
-/// Shows `entries` at `at` and returns the chosen id (0 = none). Gives the
+/// Shows `entries` under the text cursor of `previous` (or at the mouse) and returns the chosen id (0 = none). Gives the
 /// foreground back to `previous` when the menu closes. Runs a modal loop, so the
 /// caller must not hold borrowed app state.
 // `HWND`s are opaque handles that are never dereferenced here.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn show(hwnd: HWND, entries: &[Entry], at: POINT, previous: HWND) -> usize {
+pub fn show(hwnd: HWND, entries: &[Entry], previous: HWND) -> usize {
     let control = if previous.is_null() {
         std::ptr::null_mut()
     } else {
@@ -165,6 +165,10 @@ pub fn show(hwnd: HWND, entries: &[Entry], at: POINT, previous: HWND) -> usize {
                 "other"
             }
         ));
+        // DPI aware: the menu is drawn sharp at the monitor's scale instead of
+        // stretched, and its place is found in real pixels on any monitor.
+        let _dpi_aware = super::DpiAware::enter();
+        let at = menu_point(previous);
         // In the system's light or dark theme, like other context menus.
         super::theme::prepare_menus(hwnd);
         let chosen = TrackPopupMenu(
@@ -176,6 +180,7 @@ pub fn show(hwnd: HWND, entries: &[Entry], at: POINT, previous: HWND) -> usize {
             hwnd,
             std::ptr::null(),
         );
+        drop(_dpi_aware);
         DestroyMenu(menu);
         if !previous.is_null() {
             give_back(previous, control);

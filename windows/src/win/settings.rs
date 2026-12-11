@@ -126,6 +126,7 @@ pub mod id {
     pub const AUTOSTART: i32 = 110;
     pub const VERSION: i32 = 111;
     pub const CHECK_UPDATES: i32 = 112;
+    pub const AUTO_UPDATES: i32 = 113;
     pub const PAIRS_NOTE: i32 = 200;
     pub const DEFAULT_PAIRS: i32 = 201;
     /// Pair checkboxes: `PAIR + n`.
@@ -418,6 +419,12 @@ impl State {
         self.check(0, "Start with Windows", (x, 324, w, 22), id::AUTOSTART);
         let version = format!("Klavko {}", crate::updates::CURRENT);
         self.label(0, &version, (x, 386, 200, 20), id::VERSION);
+        self.check(
+            0,
+            "Check for updates automatically (once a day)",
+            (x, 350, w, 22),
+            id::AUTO_UPDATES,
+        );
         self.button(
             0,
             "Check for Updates…",
@@ -523,6 +530,7 @@ impl State {
             (id::INDICATOR, c.show_indicator),
             (id::CLIPBOARD, c.clipboard_history),
             (id::AUTOSTART, autostart),
+            (id::AUTO_UPDATES, c.check_updates),
         ] {
             send(self.item(id), BM_SETCHECK, usize::from(on), 0);
         }
@@ -675,6 +683,7 @@ impl State {
             id::SOUNDS => c.play_sounds = !c.play_sounds,
             id::INDICATOR => c.show_indicator = !c.show_indicator,
             id::CLIPBOARD => c.clipboard_history = !c.clipboard_history,
+            id::AUTO_UPDATES => c.check_updates = !c.check_updates,
             id::AUTOSTART => {
                 super::autostart::set(!s.autostart);
                 s.autostart = super::autostart::enabled();

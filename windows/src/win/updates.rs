@@ -1,9 +1,12 @@
-//! "Check for Updates": one HTTPS request to the GitHub API through WinHTTP,
-//! made only when the user asks (see PRIVACY.md). Runs on its own thread and
-//! answers with a message box; nothing is downloaded or installed.
+//! Updates: when the user asks, or once a day if they turned that on (see
+//! PRIVACY.md). A copy installed with Setup.exe is updated by Velopack:
+//! download, install, restart. A copy run from the zip asks GitHub for the
+//! newest version through WinHTTP and offers the download page.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
 
 use klavko_core::updates::{user_agent, RELEASES_API};
 use windows_sys::Win32::Networking::WinHttp::{
@@ -19,48 +22,169 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::wide;
-use crate::updates::{host_and_path, message, outcome, Outcome, CURRENT};
+use crate::updates::{due, host_and_path, message, outcome, Install, Outcome, CURRENT};
 
 /// One check at a time.
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// "Check for updates automatically" in the settings.
+static AUTOMATIC: AtomicBool = AtomicBool::new(false);
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Starts a check in the background, unless one is already running.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// The user clicked: always answer.
+    Asked,
+    /// The daily check: speak only when there is a new version.
+    Daily,
+}
+
+/// Handles Velopack's install, update and uninstall hooks (they exit the
+/// process). Call first thing in `main`.
+#[cfg(feature = "updater")]
+pub fn installer_hooks() {
+    velopack::VelopackApp::build()
+        .on_before_uninstall_fast_callback(|_| super::autostart::set(false))
+        .run();
+}
+
+/// The user asked: check now.
 pub fn check() {
+    start(Mode::Asked);
+}
+
+/// Turns the daily check on or off (the settings changed).
+pub fn set_automatic(on: bool) {
+    AUTOMATIC.store(on, Ordering::SeqCst);
+    static SCHEDULER: Once = Once::new();
+    SCHEDULER.call_once(|| {
+        std::thread::spawn(|| loop {
+            // Not at the very start: the app is busy launching with Windows.
+            std::thread::sleep(Duration::from_secs(120));
+            let since = LAST.lock().ok().and_then(|l| l.map(|t| t.elapsed()));
+            if due(AUTOMATIC.load(Ordering::SeqCst), since) {
+                start(Mode::Daily);
+            }
+            std::thread::sleep(Duration::from_secs(600));
+        });
+    });
+}
+
+fn start(mode: Mode) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    std::thread::spawn(|| {
-        let result = match fetch(RELEASES_API) {
-            Ok(body) => outcome(&body, CURRENT),
-            Err(why) => Outcome::Failed(why),
-        };
-        let (text, offer) = message(&result, CURRENT);
-        let style = MB_TOPMOST | MB_SETFOREGROUND | MB_ICONINFORMATION;
-        let style = style | if offer { MB_YESNO } else { MB_OK };
-        // SAFETY: plain message box with our own strings.
-        let answer = unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                wide(&text).as_ptr(),
-                wide("Klavko").as_ptr(),
-                style,
-            )
-        };
-        if let (IDYES, Outcome::Available(release)) = (answer, &result) {
-            // SAFETY: opens the release page in the default browser.
-            unsafe {
-                ShellExecuteW(
-                    std::ptr::null_mut(),
-                    wide("open").as_ptr(),
-                    wide(&release.url).as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    SW_SHOWNORMAL,
-                );
-            }
+    if let Ok(mut last) = LAST.lock() {
+        *last = Some(Instant::now());
+    }
+    std::thread::spawn(move || {
+        #[cfg(feature = "updater")]
+        let handled = installed::run(mode);
+        #[cfg(not(feature = "updater"))]
+        let handled = false;
+        if !handled {
+            from_zip(mode);
         }
         RUNNING.store(false, Ordering::SeqCst);
     });
+}
+
+/// Shows `text`; with `ask`, returns whether the user said yes.
+fn tell(text: &str, ask: bool) -> bool {
+    let style = MB_TOPMOST | MB_SETFOREGROUND | MB_ICONINFORMATION;
+    let style = style | if ask { MB_YESNO } else { MB_OK };
+    // SAFETY: plain message box with our own strings.
+    let answer = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide(text).as_ptr(),
+            wide("Klavko").as_ptr(),
+            style,
+        )
+    };
+    answer == IDYES
+}
+
+fn should_tell(mode: Mode, result: &Outcome) -> bool {
+    mode == Mode::Asked || matches!(result, Outcome::Available(_))
+}
+
+/// A copy run from the zip: find the newest version, offer its page.
+fn from_zip(mode: Mode) {
+    let result = match fetch(RELEASES_API) {
+        Ok(body) => outcome(&body, CURRENT),
+        Err(why) => Outcome::Failed(why),
+    };
+    if !should_tell(mode, &result) {
+        return;
+    }
+    let (text, ask) = message(&result, CURRENT, Install::Page);
+    if tell(&text, ask) {
+        if let Outcome::Available(release) = &result {
+            open_page(&release.url);
+        }
+    }
+}
+
+fn open_page(url: &str) {
+    // SAFETY: opens the page in the default browser.
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// A copy installed with Setup.exe, updated by Velopack from GitHub Releases.
+#[cfg(feature = "updater")]
+mod installed {
+    use klavko_core::updates::Release;
+    use velopack::sources::GithubSource;
+    use velopack::{UpdateCheck, UpdateManager};
+
+    use super::{message, should_tell, tell, Install, Mode, Outcome};
+
+    const REPO: &str = "https://github.com/DmytroSolianyk/klavko";
+
+    /// Returns false when Klavko is not installed (run from the zip).
+    pub fn run(mode: Mode) -> bool {
+        let source = GithubSource::new(REPO, None, false);
+        let Ok(manager) = UpdateManager::new(source, None, None) else {
+            return false;
+        };
+        let current = manager.get_current_version_as_string();
+        let (result, info) = match manager.check_for_updates() {
+            Ok(UpdateCheck::UpdateAvailable(info)) => {
+                let release = Release {
+                    version: info.TargetFullRelease.Version.clone(),
+                    url: String::new(),
+                };
+                (Outcome::Available(release), Some(info))
+            }
+            Ok(_) => (Outcome::UpToDate, None),
+            Err(e) => (Outcome::Failed(format!("{e}.")), None),
+        };
+        if !should_tell(mode, &result) {
+            return true;
+        }
+        let (text, ask) = message(&result, &current, Install::Itself);
+        if !tell(&text, ask) {
+            return true;
+        }
+        if let Some(info) = info {
+            let done = manager
+                .download_updates(&info, None)
+                .and_then(|()| manager.apply_updates_and_restart(&info.TargetFullRelease));
+            if let Err(e) = done {
+                tell(&format!("Could not install the update. {e}."), false);
+            }
+        }
+        true
+    }
 }
 
 /// Closes a WinHTTP handle when dropped.

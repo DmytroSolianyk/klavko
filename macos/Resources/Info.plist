@@ -22,5 +22,11 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>ITSAppUsesNonExemptEncryption</key><false/>
+    <!-- Sparkle: the appcast of the latest GitHub release, signed with EdDSA. -->
+    <key>SUFeedURL</key><string>https://github.com/DmytroSolianyk/klavko/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>eeNAazzfjsWudPmgGY2ShwjTo78NNO0jnhqspZHCLP4=</string>
+    <!-- No checks unless the user turns them on (PRIVACY.md); no prompt asking. -->
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAutomaticallyUpdate</key><false/>
 </dict>
 </plist>

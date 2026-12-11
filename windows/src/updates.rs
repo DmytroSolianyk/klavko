@@ -1,6 +1,8 @@
-//! "Check for Updates" on Windows, the logic part: reading GitHub's release
-//! list and wording the answer. The request itself is in `win::updates` and
-//! runs only when the user clicks the menu item or the button.
+//! Updates on Windows, the logic part: reading GitHub's release list (for a
+//! copy run from the zip) and wording the answers. The requests are in
+//! `win::updates`: when the user asks, or once a day if they turned that on.
+//! An installed copy is updated by Velopack; a copy from the zip can only be
+//! pointed at the download page.
 
 use klavko_core::updates::{self, Release};
 use serde::Deserialize;
@@ -50,27 +52,48 @@ pub fn outcome(json: &str, current: &str) -> Outcome {
     }
 }
 
-/// The message to show: its text, and whether to offer opening the page.
-pub fn message(outcome: &Outcome, current: &str) -> (String, bool) {
+/// What Klavko can do with a newer version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Install {
+    /// Installed with Setup.exe: download, install and restart.
+    Itself,
+    /// Run from the zip: open the download page.
+    Page,
+}
+
+/// The message to show: its text, and whether to ask yes or no.
+pub fn message(outcome: &Outcome, current: &str, install: Install) -> (String, bool) {
     match outcome {
         Outcome::UpToDate => (
             format!("You have the latest version, Klavko {current}."),
             false,
         ),
-        Outcome::Available(r) => (
-            format!(
-                "Klavko {} is available. You have {current}.\n\n\
-                 Open the download page?",
-                r.version
-            ),
-            true,
-        ),
+        Outcome::Available(r) => {
+            let question = match install {
+                Install::Itself => "Install it now? Klavko will restart.",
+                Install::Page => "Open the download page?",
+            };
+            (
+                format!(
+                    "Klavko {} is available. You have {current}.\n\n{question}",
+                    r.version
+                ),
+                true,
+            )
+        }
         Outcome::Failed(why) => (
             format!("Could not check for updates. {why}\n\nYou have Klavko {current}."),
             false,
         ),
     }
 }
+
+/// Whether a daily check is due: on, and a day since the last one (or none yet).
+pub fn due(on: bool, since_last: Option<std::time::Duration>) -> bool {
+    on && since_last.is_none_or(|d| d >= DAY)
+}
+
+pub const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 #[cfg(test)]
 mod tests {
@@ -111,9 +134,11 @@ mod tests {
             }),
             "drafts are skipped"
         );
-        let (text, offer) = message(&o, "0.2.1");
-        assert!(offer);
-        assert!(text.contains("0.2.2") && text.contains("0.2.1"));
+        let (text, ask) = message(&o, "0.2.1", Install::Page);
+        assert!(ask);
+        assert!(text.contains("0.2.2") && text.contains("0.2.1") && text.contains("download page"));
+        let (text, _) = message(&o, "0.2.1", Install::Itself);
+        assert!(text.contains("restart"));
     }
 
     #[test]
@@ -127,9 +152,20 @@ mod tests {
         assert_eq!(outcome("[]", "0.2.1"), Outcome::UpToDate);
         let failed = outcome("{\"message\": \"rate limited\"}", "0.2.1");
         assert!(matches!(failed, Outcome::Failed(_)));
-        let (text, offer) = message(&failed, "0.2.1");
-        assert!(!offer);
+        let (text, ask) = message(&failed, "0.2.1", Install::Itself);
+        assert!(!ask);
         assert!(text.contains("0.2.1"));
-        assert!(message(&Outcome::UpToDate, "0.2.1").0.contains("latest"));
+        assert!(message(&Outcome::UpToDate, "0.2.1", Install::Page)
+            .0
+            .contains("latest"));
+    }
+
+    #[test]
+    fn daily_checks() {
+        use std::time::Duration;
+        assert!(!due(false, None), "off");
+        assert!(due(true, None), "never checked");
+        assert!(!due(true, Some(Duration::from_secs(3600))));
+        assert!(due(true, Some(DAY)));
     }
 }

@@ -1,9 +1,12 @@
 # Runs on every push to main (i.e. a merged release/* or hotfix/* PR).
 # If the version in Cargo.toml has no tag yet: builds Klavko.app, creates the
-# tag vX.Y.Z on this commit and publishes a GitHub Release with a DMG and a zip
-# (universal: Apple Silicon + Intel, ad-hoc signed, not notarized).
-# Then the windows job builds the Windows zips (x64 and ARM64) and attaches them
-# to the same release, marked experimental in the notes.
+# tag vX.Y.Z on this commit and publishes a GitHub Release with a DMG, a zip
+# and the Sparkle appcast (universal: Apple Silicon + Intel, signed with the
+# "Klavko Release" certificate, not notarized). See docs/updates.md.
+# Then the windows job builds Setup.exe and the Velopack update packages, plus
+# the zips (x64 and ARM64), and attaches them to the same release.
+#
+# Secrets: MACOS_CERT_P12 (base64), MACOS_CERT_PASSWORD, SPARKLE_ED_KEY.
 name: Release
 
 on:
@@ -41,25 +44,57 @@ jobs:
         if: steps.v.outputs.skip != 'true'
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Import the signing certificate
+        if: steps.v.outputs.skip != 'true'
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          # The same certificate for every release: macOS keeps Klavko's
+          # permissions and Sparkle accepts the update.
+          [[ -n "$CERT" ]] || { echo "MACOS_CERT_P12 is not set"; exit 1; }
+          KC="$RUNNER_TEMP/klavko.keychain-db"
+          KCPASS=$(openssl rand -hex 16)
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
       - name: Build Klavko.app
         if: steps.v.outputs.skip != 'true'
         run: |
-          make check dmg UNIVERSAL=1
+          make check dmg UNIVERSAL=1 SIGN_ID="Klavko Release"
+          codesign -dv build/Klavko.app 2>&1 | grep -q "Authority=Klavko Release" || { echo "not signed with Klavko Release"; exit 1; }
           lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64
           ls -l build/Klavko.app/Contents/MacOS/Klavko build/*.dmg
           size -m -arch arm64 build/Klavko.app/Contents/MacOS/Klavko | grep -E "^Segment|total"
           mv "build/Klavko-${{ steps.v.outputs.version }}-macos.dmg" .
           ditto -c -k --keepParent build/Klavko.app "Klavko-${{ steps.v.outputs.version }}-macos.zip"
+      - name: Sign the update and write the appcast
+        if: steps.v.outputs.skip != 'true'
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          [[ -n "$SPARKLE_ED_KEY" ]] || { echo "SPARKLE_ED_KEY is not set"; exit 1; }
+          V=${{ steps.v.outputs.version }}
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" macos/Resources/Info.plist)
+          SIG=$(echo "$SPARKLE_ED_KEY" | macos/.build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file - "Klavko-$V-macos.zip")
+          scripts/appcast.sh "$V" "$BUILD" "$SIG" > appcast.xml
+          cat appcast.xml
       - name: Tag and publish release
         if: steps.v.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=${{ steps.v.outputs.version }}
+          # Not a pre-release: the update feeds read the latest release.
           PRERELEASE=""
-          [[ "$V" == 0.* || "$V" == *-* ]] && PRERELEASE="--prerelease"
-          NOTES="**Windows (experimental):** \`Klavko-$V-windows-x64.zip\` and \`Klavko-$V-windows-arm64.zip\` have passed automated tests only and have not been checked by hand yet. The exe is not signed, so SmartScreen may warn: \"More info\" → \"Run anyway\". See README.txt inside the zip."
-          gh release create "v$V" "Klavko-$V-macos.dmg" "Klavko-$V-macos.zip" \
+          [[ "$V" == *-* ]] && PRERELEASE="--prerelease"
+          NOTES="**Install:** macOS — \`Klavko-$V-macos.dmg\`; Windows — \`Klavko-win-x64-Setup.exe\` (or \`Klavko-win-arm64-Setup.exe\`). Installed copies update themselves: *Check for Updates…* in the menu. Neither is notarized or code-signed by a known publisher, so macOS (right-click → Open) and SmartScreen (\"More info\" → \"Run anyway\") warn on first install. The Windows zips run without installing but do not update themselves."
+          gh release create "v$V" "Klavko-$V-macos.dmg" "Klavko-$V-macos.zip" appcast.xml \
             --target "$GITHUB_SHA" --title "Klavko $V" --notes "$NOTES" --generate-notes $PRERELEASE
 
   windows:
@@ -90,7 +125,14 @@ jobs:
             x64=target/release/klavko.exe \
             arm64=target/aarch64-pc-windows-msvc/release/klavko.exe
           ls -l dist
-      - name: Attach zips to the release
+      - name: Setup.exe and update packages (Velopack)
+        run: |
+          dotnet tool install -g vpk --version 1.3.39-g8d2844f
+          scripts/package-velopack.sh "${{ needs.release.outputs.version }}" releases \
+            x64=target/release/klavko.exe \
+            arm64=target/aarch64-pc-windows-msvc/release/klavko.exe
+          ls -l releases
+      - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ needs.release.outputs.version }}" dist/*.zip
+        run: gh release upload "v${{ needs.release.outputs.version }}" dist/*.zip releases/*

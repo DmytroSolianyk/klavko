@@ -1,5 +1,6 @@
 {
   "autoConvert": false,
+  "checkUpdates": false,
   "clipboardHistory": true,
   "exceptions": ["klavko"],
   "excludedApps": ["com.example.editor", "game.exe"],

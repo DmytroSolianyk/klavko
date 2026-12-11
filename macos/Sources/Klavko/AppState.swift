@@ -57,6 +57,8 @@ final class AppState: ObservableObject {
     // MARK: - Lifecycle
 
     private func start() {
+        // Starts Sparkle (a scheduled check, if the user turned it on).
+        _ = Updates.shared
         rebuildEngine()
         observeSystem()
         clipboard.shouldRecord = { [weak self] in

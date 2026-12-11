@@ -92,7 +92,7 @@ struct MenuContent: View {
             .keyboardShortcut(",")
         Divider()
         Button("About Klavko") { showAbout() }
-        Button("Check for Updates…") { Updates.check() }
+        Button("Check for Updates…") { Updates.shared.check() }
         Text("Version \(appVersion)")
         Button("Klavko on GitHub") { NSWorkspace.shared.open(projectURL) }
         Divider()
@@ -110,7 +110,7 @@ let projectURL = URL(string: "https://github.com/DmytroSolianyk/klavko")!
 @MainActor
 func showAbout() {
     let credits = NSMutableAttributedString(
-        string: "Fixes text typed in the wrong keyboard layout.\nOpen source, works offline, collects no data.\nChecks for updates only when you ask.\n\n",
+        string: "Fixes text typed in the wrong keyboard layout.\nOpen source, works offline, collects no data.\nChecks for updates only when you ask or turn on automatic checks.\n\n",
         attributes: [.font: NSFont.systemFont(ofSize: 11)]
     )
     credits.append(NSAttributedString(

@@ -82,15 +82,6 @@ enum SelfTest {
             expect("create engine: \(error)", false)
         }
 
-        let releases = [
-            ReleaseTag(tag: "v0.3.0", url: "draft", draft: true),
-            ReleaseTag(tag: "v0.2.10", url: "page", draft: false),
-            ReleaseTag(tag: "v0.2.9", url: "old", draft: false),
-        ]
-        expect("update check picks the newest release", newestRelease(releases: releases)?.url == "page")
-        expect("update check compares versions",
-               isNewerVersion(candidate: "0.2.10", current: "0.2.9") && !isNewerVersion(candidate: "0.2.1", current: "0.2.1"))
-
         print(failures.isEmpty ? "self-test passed" : "self-test FAILED: \(failures.count)")
         return failures.isEmpty
     }

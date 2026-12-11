@@ -63,6 +63,7 @@ struct SettingsView: View {
 private struct GeneralTab: View {
     @ObservedObject var state: AppState
     @StateObject private var login = LoginItem()
+    @ObservedObject private var updates = Updates.shared
 
     var body: some View {
         Form {
@@ -94,9 +95,13 @@ private struct GeneralTab: View {
                 LabeledContent("Version") {
                     HStack {
                         Text(appVersion).textSelection(.enabled)
-                        Button("Check for Updates…") { Updates.check() }
+                        Button("Check for Updates…") { updates.check() }
                     }
                 }
+                Toggle("Check for updates automatically (once a day)", isOn: $updates.checksAutomatically)
+            } footer: {
+                Text("Klavko downloads, verifies and installs the update, then restarts itself.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

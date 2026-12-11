@@ -9,7 +9,9 @@ checked by hand yet. Please report problems on GitHub.
 
 Run
 - Unzip the folder anywhere (for example, into Documents) and run klavko.exe.
-  There is no installer. Klavko lives in the tray, next to the clock.
+  Klavko lives in the tray, next to the clock.
+- This copy does not update itself: "Check for Updates..." only opens the
+  download page. Klavko-win-x64-Setup.exe installs a copy that does.
 - The exe is not signed yet, so SmartScreen may warn you:
   click "More info" -> "Run anyway".
 - Settings: right-click the tray icon -> Settings...

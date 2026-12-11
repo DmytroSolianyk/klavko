@@ -264,59 +264,6 @@ impl TryFrom<LayoutSpec> for core::Layout {
 
 // ---------- Free functions ----------
 
-/// A release from the GitHub API, as the shell read it.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct ReleaseTag {
-    pub tag: String,
-    pub url: String,
-    pub draft: bool,
-}
-
-/// The newest release: its version (without `v`) and page.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct ReleaseInfo {
-    pub version: String,
-    pub url: String,
-}
-
-/// "Check for Updates": the GitHub API URL to fetch (only when the user asks).
-#[uniffi::export]
-pub fn releases_api_url() -> String {
-    core::updates::RELEASES_API.to_string()
-}
-
-/// The releases page, to open when the user wants to download.
-#[uniffi::export]
-pub fn releases_page_url() -> String {
-    core::updates::RELEASES_PAGE.to_string()
-}
-
-/// `User-Agent` for the request: `Klavko/X.Y.Z`.
-#[uniffi::export]
-pub fn update_user_agent(version: String) -> String {
-    core::updates::user_agent(&version)
-}
-
-/// The newest non-draft release, if any tag is a version.
-#[uniffi::export]
-pub fn newest_release(releases: Vec<ReleaseTag>) -> Option<ReleaseInfo> {
-    core::updates::newest(
-        releases
-            .iter()
-            .map(|r| (r.tag.as_str(), r.url.as_str(), r.draft)),
-    )
-    .map(|r| ReleaseInfo {
-        version: r.version,
-        url: r.url,
-    })
-}
-
-/// Whether `candidate` is a later version than `current`.
-#[uniffi::export]
-pub fn is_newer_version(candidate: String, current: String) -> bool {
-    core::updates::is_newer(&candidate, &current)
-}
-
 /// Version of the Rust core.
 #[uniffi::export]
 pub fn core_version() -> String {

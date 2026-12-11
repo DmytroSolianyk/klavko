@@ -61,6 +61,8 @@ pub struct Config {
     pub show_indicator: bool,
     pub play_sounds: bool,
     pub clipboard_history: bool,
+    /// Look for a new version once a day (off: only when the user asks).
+    pub check_updates: bool,
     /// Apps where Klavko does nothing: `.exe` names on Windows, bundle ids on macOS.
     pub excluded_apps: Vec<String>,
     pub exceptions: Vec<String>,
@@ -84,6 +86,7 @@ impl Default for Config {
             show_indicator: true,
             play_sounds: true,
             clipboard_history: true,
+            check_updates: false,
             excluded_apps: Vec::new(),
             exceptions: Vec::new(),
             snippets: BTreeMap::new(),

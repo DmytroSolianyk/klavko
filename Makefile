@@ -18,6 +18,7 @@ DMG        := build/Klavko-$(VERSION)-macos.dmg
 FFI_DIR    := macos/Sources/klavko_ffiFFI
 GEN_SWIFT  := macos/Sources/Klavko/Generated
 APP        := build/Klavko.app
+SPARKLE    := $(APP)/Contents/Frameworks/Sparkle.framework
 # Stable local identity (scripts/create-dev-cert.sh) keeps macOS permissions
 # across rebuilds; falls back to ad-hoc signing (CI, fresh machines).
 SIGN_ID    ?= $(shell security find-certificate -c "Klavko Dev" >/dev/null 2>&1 && echo "Klavko Dev" || echo -)
@@ -50,11 +51,18 @@ swift: bindings
 app: swift
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp "$$(cd macos && swift build -c $(CONFIG) $(SWIFT_ARCH) --show-bin-path)/Klavko" $(APP)/Contents/MacOS/
+	mkdir -p $(APP)/Contents/Frameworks
+	BIN="$$(cd macos && swift build -c $(CONFIG) $(SWIFT_ARCH) --show-bin-path)"; \
+		cp "$$BIN/Klavko" $(APP)/Contents/MacOS/ && \
+		ditto "$$BIN/Sparkle.framework" $(APP)/Contents/Frameworks/Sparkle.framework
 	cp macos/Resources/Info.plist $(APP)/Contents/
 	cp macos/Resources/AppIcon.icns $(APP)/Contents/Resources/
 	# Drop debug-map and local symbols: they double the size of a CI build.
 	strip -S -x $(APP)/Contents/MacOS/Klavko
+	# Inside out: Sparkle's helpers, the framework, then the app. One stable
+	# identity for all, so an update keeps macOS permissions (see docs/updates.md).
+	for f in $(SPARKLE)/Versions/B/Autoupdate $(SPARKLE)/Versions/B/Updater.app $(SPARKLE); do \
+		codesign --force --sign "$(SIGN_ID)" "$$f" || exit 1; done
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@echo "Built $(APP)"
 
@@ -92,8 +100,10 @@ lint:
 	$(CARGO) clippy --workspace -- -D warnings
 
 # Check the Windows shell from macOS/Linux (needs `rustup target add x86_64-pc-windows-msvc`).
+# Without the `updater` feature: Velopack's TLS needs Windows C headers. CI on
+# Windows runs clippy with it.
 lint-windows:
-	$(CARGO) clippy -p klavko-windows --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+	$(CARGO) clippy -p klavko-windows --all-targets --target x86_64-pc-windows-msvc --no-default-features -- -D warnings
 
 clean:
 	$(CARGO) clean

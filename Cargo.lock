@@ -672,11 +672,11 @@ dependencies = [
 
 [[package]]
 name = "klavko-core"
-version = "0.3.1"
+version = "0.4.0"
 
 [[package]]
 name = "klavko-ffi"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "klavko-core",
  "thiserror",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "klavko-windows"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "klavko-core",
  "serde",

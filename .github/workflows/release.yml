@@ -67,7 +67,7 @@ jobs:
         if: steps.v.outputs.skip != 'true'
         run: |
           make check dmg UNIVERSAL=1 SIGN_ID="Klavko Release"
-          codesign -dv build/Klavko.app 2>&1 | grep -q "Authority=Klavko Release" || { echo "not signed with Klavko Release"; exit 1; }
+          codesign -dvv build/Klavko.app 2>&1 | grep -q "Authority=Klavko Release" || { echo "not signed with Klavko Release"; exit 1; }
           lipo build/Klavko.app/Contents/MacOS/Klavko -verify_arch arm64 x86_64
           ls -l build/Klavko.app/Contents/MacOS/Klavko build/*.dmg
           size -m -arch arm64 build/Klavko.app/Contents/MacOS/Klavko | grep -E "^Segment|total"

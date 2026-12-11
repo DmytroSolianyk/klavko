@@ -52,7 +52,7 @@ Menu bar → *Settings…* (⌘,):
 
 Klavko has to see your keystrokes to do its job, so privacy is a hard requirement:
 **everything runs locally, nothing is sent anywhere, no typed text is ever written to disk.**
-The app makes no network connections on its own: only *Check for Updates*, when you click it, asks GitHub for the latest version number. Details: [PRIVACY.md](PRIVACY.md).
+The app makes no network connections on its own: it asks GitHub for updates only when you click *Check for Updates…* or turn on *Check for updates automatically* (off by default). Details: [PRIVACY.md](PRIVACY.md).
 
 ## Install
 
@@ -70,10 +70,18 @@ Klavko then asks for two permissions in *System Settings → Privacy & Security*
 | **Input Monitoring** | to see which keys you press |
 | **Accessibility** | to retype a corrected word and switch the layout |
 
-**Windows (experimental).** Download `Klavko-X.Y.Z-windows-x64.zip` (or `-arm64.zip`) from
-[Releases](https://github.com/DmytroSolianyk/klavko/releases), unzip it and run `klavko.exe`; it lives
-in the tray. The exe is not signed, so SmartScreen may warn: click **More info** → **Run anyway**.
-This build has passed automated tests only; `README.txt` in the zip has the details.
+**Updates.** *Check for Updates…* (in the menu and in Settings → General) downloads the new version,
+checks its signature, replaces the app and restarts it; the permissions stay. Turn on
+*Check for updates automatically* to be told once a day. Versions before 0.4.0 cannot update
+themselves: install 0.4.0 from the DMG once (quit Klavko first).
+
+**Windows (experimental).** Download `Klavko-win-x64-Setup.exe` (or `Klavko-win-arm64-Setup.exe`) from
+[Releases](https://github.com/DmytroSolianyk/klavko/releases) and run it: Klavko installs for your user
+(no admin rights), adds itself to the Start menu and starts in the tray. It updates itself the same way
+as on macOS, and *Settings → Apps* removes it. Setup is not signed, so SmartScreen may warn: click
+**More info** → **Run anyway**. If you prefer no installer, the `.zip` has `klavko.exe` to run from any
+folder (it only points you to the download page when there is an update).
+This build has passed automated tests only.
 
 Requirements: macOS 14 Sonoma or newer, Apple Silicon or Intel.
 
@@ -137,7 +145,7 @@ Klavko — безкоштовний перемикач розкладки кла
 - іконка в menu bar, звуки, автозапуск, пауза.
 
 **Приватність.** Klavko бачить натискання клавіш, тому вся обробка відбувається тільки на твоєму Mac.
-Застосунок нічого не надсилає в мережу сам (лише «Check for Updates», коли ти його натиснеш, питає GitHub про номер останньої версії) і не записує набраний текст на диск ([PRIVACY.md](PRIVACY.md)).
+Застосунок нічого не надсилає в мережу сам: оновлення він шукає на GitHub лише тоді, коли ти натиснеш «Check for Updates…» або ввімкнеш щоденну перевірку (за замовчуванням вимкнена). Набраний текст на диск не записується ([PRIVACY.md](PRIVACY.md)).
 
 **Встановлення.** Завантаж `Klavko-X.Y.Z-macos.dmg` з [Releases](https://github.com/DmytroSolianyk/klavko/releases),
 відкрий його й перетягни `Klavko.app` на теку «Програми». Збірки не нотаризовані, тому під час першого запуску
@@ -146,10 +154,16 @@ macOS заблокує застосунок: натисни «Готово», в
 «Моніторинг вводу» потрібен, щоб бачити натискання клавіш, а «Універсальний доступ» — щоб передрукувати слово
 й перемкнути розкладку.
 
-**Windows (експериментально).** Завантаж `Klavko-X.Y.Z-windows-x64.zip` (або `-arm64.zip`) з
-[Releases](https://github.com/DmytroSolianyk/klavko/releases), розпакуй і запусти `klavko.exe` — він живе в треї.
-Exe не підписаний, тож SmartScreen може попередити: «Докладніше» → «Усе одно запустити». Збірку перевірено
-лише автоматичними тестами; подробиці — у `README.txt` в архіві.
+**Оновлення.** «Check for Updates…» (у меню й у Settings → General) завантажує нову версію, перевіряє її
+підпис, замінює застосунок і перезапускає його; дозволи зберігаються. Версії до 0.4.0 так не вміють:
+один раз постав 0.4.0 з DMG (спершу закрий Klavko).
+
+**Windows (експериментально).** Завантаж `Klavko-win-x64-Setup.exe` (або `Klavko-win-arm64-Setup.exe`) з
+[Releases](https://github.com/DmytroSolianyk/klavko/releases) і запусти: Klavko встановиться для твого
+користувача (без прав адміністратора), з'явиться в меню «Пуск» і в треї та оновлюватиметься сам, як і на macOS.
+Видалити — у *Параметри → Програми*. Setup не підписаний, тож SmartScreen може попередити: «Докладніше» →
+«Усе одно запустити». Без встановлення можна запускати `klavko.exe` з `.zip` (тоді про оновлення він лише
+підкаже сторінку завантаження). Збірку перевірено лише автоматичними тестами.
 
 Ліцензія коду: [MIT](LICENSE) © 2026 Dmytro Solianyk. Вбудовані словники (`core/data/`) створено
 на основі FrequencyWords / OpenSubtitles 2018, вони поширюються під ліцензією CC BY-SA 4.0.

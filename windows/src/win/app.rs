@@ -232,6 +232,7 @@ impl App {
         if let Some(c) = &mut self.controller {
             c.set_config(config.clone());
         }
+        super::updates::set_automatic(config.check_updates);
         self.config = config;
         self.save_config();
         self.foreground_changed();
@@ -808,6 +809,7 @@ pub fn run() -> ExitCode {
     let path = Config::default_path();
     let config = path.as_deref().map(Config::load).unwrap_or_default();
     let hwnd = create_window("Klavko");
+    super::updates::set_automatic(config.check_updates);
     start(hwnd, config, path, true);
     let Some(hooks) = Hooks::install() else {
         stop();

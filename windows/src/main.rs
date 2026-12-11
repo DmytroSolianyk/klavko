@@ -6,6 +6,10 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Installer hooks (install, update, uninstall) exit here; otherwise a
+    // downloaded update waiting to be applied is applied first.
+    #[cfg(all(windows, feature = "updater"))]
+    klavko_windows::win::updates::installer_hooks();
     let arg = std::env::args().nth(1).unwrap_or_default();
     #[cfg(windows)]
     if arg.is_empty() {

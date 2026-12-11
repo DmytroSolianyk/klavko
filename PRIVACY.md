@@ -1,6 +1,6 @@
 # Privacy Policy — Klavko
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 Klavko is a keyboard layout switcher. To detect words typed in the wrong layout it must
 observe your keystrokes. This document states exactly what happens with that data.
@@ -28,12 +28,14 @@ observe your keystrokes. This document states exactly what happens with that dat
   on Windows. Delete this folder to remove them. *Start with Windows* adds one value, `Klavko`,
   under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; turning it off removes it.
 - **Network**: Klavko makes no network connections on its own. No analytics, telemetry, crash
-  reporting, advertising or automatic update checks. Two things happen only when you ask:
-  - **Check for Updates** (in the menu and in Settings): one HTTPS request to the public GitHub API,
-    `api.github.com/repos/DmytroSolianyk/klavko/releases`, to read the latest version number. GitHub
-    sees your IP address and the app name and version (`Klavko/X.Y.Z`); nothing else is sent. If a
-    newer version exists, Klavko offers to open its download page; it never downloads or installs
-    anything itself.
+  reporting or advertising. Two things happen only when you ask:
+  - **Updates**: when you click *Check for Updates…*, or once a day if you turn on *Check for updates
+    automatically* in Settings (off by default), Klavko asks GitHub for the latest release: on macOS
+    it reads `github.com/DmytroSolianyk/klavko/releases/latest/download/appcast.xml` (Sparkle), on
+    Windows the release list of the same repository (Velopack, or the public GitHub API for a copy
+    run from the zip). GitHub sees your IP address and the request; nothing about you or your typing
+    is sent. If you accept a newer version, Klavko downloads it from that GitHub release, checks its
+    signature and installs it.
   - The "search / translate selection" hotkeys open your default browser with the selected text.
 - **Third parties**: none. No data is shared with anyone.
 
@@ -69,4 +71,4 @@ Klavko не збирає, не зберігає, не передає і не п�
 обробляються лише в пам'яті й тільки для поточного слова, на диск вони не записуються. Поля паролів
 застосунок ігнорує. Історія буфера обміну (останні 20 скопійованих текстів) зберігається тільки
 в пам'яті, без паролів із менеджерів паролів, і вимикається в меню Clipboard → Keep History.
-Налаштування лежать локально: на macOS у `~/Library/Application Support/Klavko/`, на Windows у `%APPDATA%\Klavko\`. Аналітики, телеметрії й автоматичних мережевих запитів немає. Лише коли ти сам натискаєш «Check for Updates», Klavko робить один запит до публічного API GitHub, щоб дізнатися номер останньої версії (GitHub бачить IP і назву застосунку з версією), і пропонує відкрити сторінку завантаження — сам нічого не завантажує й не встановлює.
+Налаштування лежать локально: на macOS у `~/Library/Application Support/Klavko/`, на Windows у `%APPDATA%\Klavko\`. Аналітики, телеметрії й автоматичних мережевих запитів немає. Оновлення Klavko шукає на GitHub лише тоді, коли ти натискаєш «Check for Updates…», або раз на день, якщо ти сам увімкнеш автоматичну перевірку (за замовчуванням вимкнена). GitHub бачить лише IP і сам запит; нову версію Klavko завантажує з релізу на GitHub і встановлює лише з твоєї згоди, перевіривши підпис.
